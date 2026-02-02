@@ -1,10 +1,10 @@
-# SAIR - Smart Accident Identification and Response System 🚦🚔
+# SAIR - Smart Accident Identification and Response System
 
 SAIR is a state-of-the-art AI surveillance dashboard designed to detect traffic accidents and congestion in real-time. It integrates YOLOv8 computer vision, an RTSP streaming infrastructure, and a modern React dashboard.
 
 ---
 
-## 🚀 Quick Start (One-Click Run)
+## Quick Start (One-Click Run)
 
 We have made the system seamless to run for any developer on any OS.
 
@@ -16,15 +16,15 @@ Ensure you have **Python 3.10+** and **Node.js** installed on your system.
 - **Windows**: Double-click `run_sair.bat`.
 
 **The launcher will automatically:**
-- ✅ Check and install Python dependencies.
-- ✅ Build the React Dashboard frontend.
-- ✅ Start the **MediaMTX** RTSP server.
-- ✅ Launch the **AI Backend & Engine**.
-- ✅ Open the dashboard in your browser at `http://localhost:3000`.
+- Check and install Python dependencies.
+- Build the React Dashboard frontend.
+- Start the **MediaMTX** RTSP server.
+- Launch the **AI Backend & Engine**.
+- Open the dashboard in your browser at `http://localhost:3000`.
 
 ---
 
-## 🛠️ Key Features
+## Key Features
 
 - **AI Detection**: Real-time vehicle detection (Cars, Trucks, Buses, Cycles) using YOLOv8.
 - **Incident Engine**: Automatically identifies stationary vehicles and potential accidents.
@@ -34,7 +34,7 @@ Ensure you have **Python 3.10+** and **Node.js** installed on your system.
 
 ---
 
-## 📂 Project Structure
+## Project Structure
 
 - **`models/`**: Centralized AI weights (`yolov8n.pt`).
 - **`sair-dashboard/`**: React + Vite frontend and FastAPI backend server.
@@ -46,7 +46,7 @@ Ensure you have **Python 3.10+** and **Node.js** installed on your system.
 
 ---
 
-## ⚙️ Configuration
+## Configuration
 
 Customize the system behavior via `config/config.yaml`:
 - **Detection**: Tweak confidence thresholds and stationary time.
@@ -55,11 +55,11 @@ Customize the system behavior via `config/config.yaml`:
 
 ---
 
-## 📝 Future Development
+## Future Development
 - **Supabase Integration**: Migration scripts are available in `database/` for scaling to cloud-based incident logging.
 - **Edge Deployment**: Optimized for deployment on low-power edge devices with ESP32-CAM support.
 
 ---
 
-### 🛡️ Professional Standalone System
+### Professional Standalone System
 *Built for the MemoryCloud Graduation Project (Semester 7 Fall 2025).*
