@@ -1,0 +1,30 @@
+# MediaMTX Configuration for SAIR Dashboard (v1.16+)
+# Streams test videos via RTSP for camera testing
+
+# General settings
+logLevel: info
+logDestinations: [stdout]
+
+# API settings (for monitoring/control)
+api: yes
+apiAddress: 127.0.0.1:9997
+
+# RTSP server settings
+rtsp: yes
+rtspAddress: :8554
+
+# Path definitions - Map test videos to RTSP streams
+paths:
+  # Camera 1 - cars1.mp4 (Downscaled to 480p for stability)
+  camera1:
+    source: publisher
+    runOnInit: ffmpeg -re -stream_loop -1 -i ../tests/test_videos/cars1.mp4 -vf scale=854:480 -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -keyint_min 30 -sc_threshold 0 -b:v 1500k -c:a aac -f rtsp rtsp://localhost:8554/camera1
+    runOnInitRestart: yes
+    
+  # Camera 2 - cars2.mp4 (Downscaled to 480p to fix artifacts/performance)
+  camera2:
+    source: publisher
+    runOnInit: ffmpeg -re -stream_loop -1 -i ../tests/test_videos/cars2.mp4 -vf scale=854:480 -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -keyint_min 30 -sc_threshold 0 -b:v 1500k -c:a aac -f rtsp rtsp://localhost:8554/camera2
+    runOnInitRestart: yes
+
+

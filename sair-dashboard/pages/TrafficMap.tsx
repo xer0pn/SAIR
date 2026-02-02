@@ -49,8 +49,8 @@ export const TrafficMap: React.FC = () => {
           <h2 className="text-2xl font-bold text-white tracking-wide">Traffic Map</h2>
           <p className="text-slate-400 text-sm">Real-time geospatial monitoring of Riyadh Zone</p>
         </div>
-        
-        <button 
+
+        <button
           onClick={() => setIsModalOpen(true)}
           className="flex items-center px-6 py-3 bg-yellow-400 hover:bg-yellow-300 text-black font-bold rounded-xl transition-all shadow-[0_0_20px_rgba(250,204,21,0.3)] hover:shadow-[0_0_30px_rgba(250,204,21,0.5)] transform hover:-translate-y-0.5"
         >
@@ -61,10 +61,10 @@ export const TrafficMap: React.FC = () => {
 
       {/* Map Container */}
       <div className="flex-1 w-full rounded-3xl overflow-hidden glass-panel relative border border-white/10 shadow-2xl">
-        <MapContainer 
-          center={RIYADH_CENTER as L.LatLngExpression} 
-          zoom={12} 
-          scrollWheelZoom={true} 
+        <MapContainer
+          center={RIYADH_CENTER as L.LatLngExpression}
+          zoom={12}
+          scrollWheelZoom={true}
           className="h-full w-full bg-[#050505]"
           zoomControl={false}
         >
@@ -75,8 +75,8 @@ export const TrafficMap: React.FC = () => {
           />
 
           {cameras.map((cam) => (
-            <Marker 
-              key={cam.id} 
+            <Marker
+              key={cam.id}
               position={[cam.coordinates.lat, cam.coordinates.lng]}
               icon={createCustomIcon(cam.status)}
             >
@@ -86,9 +86,19 @@ export const TrafficMap: React.FC = () => {
                   <p className="text-xs text-slate-400 flex items-center mb-2">
                     <MapPin className="w-3 h-3 mr-1" /> {cam.location}
                   </p>
-                  
+
                   <div className="aspect-video bg-black rounded overflow-hidden mb-3 relative border border-white/10">
-                    <img src={cam.feedUrl} className="w-full h-full object-cover opacity-80" alt="Preview" />
+                    <img
+                      src={
+                        cam.status === CameraStatus.ONLINE
+                          ? (cam.feedUrl.startsWith('rtsp://')
+                            ? `/api/cameras/${cam.id}/stream`
+                            : cam.feedUrl)
+                          : ''
+                      }
+                      className="w-full h-full object-cover opacity-80"
+                      alt="Preview"
+                    />
                     <div className="absolute top-1 right-1 px-1.5 py-0.5 bg-red-600 text-white text-[8px] font-bold rounded">LIVE</div>
                   </div>
 
@@ -96,7 +106,7 @@ export const TrafficMap: React.FC = () => {
                     <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${cam.status === CameraStatus.ONLINE ? 'bg-green-500/20 text-green-400' : 'bg-red-500/20 text-red-400'}`}>
                       {cam.status}
                     </span>
-                    <button 
+                    <button
                       onClick={() => navigate(`/cameras/${cam.id}`)}
                       className="text-[10px] font-bold bg-yellow-400 text-black px-3 py-1.5 rounded hover:bg-yellow-300 transition-colors"
                     >
@@ -131,9 +141,9 @@ export const TrafficMap: React.FC = () => {
 
       {/* Modal moved outside map container (controlled via state) */}
       {isModalOpen && (
-        <AddCameraModal 
-          onClose={() => setIsModalOpen(false)} 
-          onSave={addCamera} 
+        <AddCameraModal
+          onClose={() => setIsModalOpen(false)}
+          onSave={addCamera}
         />
       )}
     </div>

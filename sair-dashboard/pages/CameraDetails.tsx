@@ -75,7 +75,13 @@ export const CameraDetails: React.FC = () => {
               <Activity className="w-10 h-10 text-slate-700 animate-pulse" />
             </div>
             <img
-              src={camera.feedUrl}
+              src={
+                camera.status === CameraStatus.ONLINE
+                  ? (camera.feedUrl.startsWith('rtsp://')
+                    ? `/api/cameras/${camera.id}/stream`
+                    : camera.feedUrl)
+                  : ''
+              }
               alt="Live Feed"
               className="relative z-10 w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity"
             />

@@ -4,10 +4,12 @@ FastAPI server providing REST API and WebSocket for the React dashboard.
 """
 
 import os
+import sys
 import json
 import sqlite3
 import asyncio
 import threading
+import time
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Any, Set
 from contextlib import asynccontextmanager
@@ -18,6 +20,26 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 import uvicorn
 import cv2  # OpenCV for stream processing
+
+# Add project root to path for detection module imports
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, PROJECT_ROOT)
+
+# Try to import detection module
+vehicle_detector = None
+try:
+    from detection.vehicle_detector import VehicleDetector
+    vehicle_detector = VehicleDetector(
+        model_name="yolov8n",
+        confidence_threshold=0.5,
+        device="cpu"
+    )
+    print("[Server] YOLO VehicleDetector loaded successfully")
+except ImportError as e:
+    print(f"[Server] Warning: Could not load VehicleDetector: {e}")
+    print("[Server] Running without AI detection - install ultralytics for AI features")
+except Exception as e:
+    print(f"[Server] Warning: Error initializing VehicleDetector: {e}")
 
 
 # ==================== Configuration ====================
@@ -521,33 +543,87 @@ async def check_camera_health_manual(camera_id: str):
     }
 
 
-async def generate_camera_stream(stream_url: str):
-    """Generator function that yields JPEG frames for MJPEG streaming."""
+def generate_camera_stream_sync(stream_url: str, enable_detection: bool = True):
+    """Synchronous generator that yields JPEG frames for MJPEG streaming.
+    
+    Args:
+        stream_url: RTSP or video URL to stream from
+        enable_detection: If True and detector is available, run AI detection on frames
+    """
+    global vehicle_detector
+    
     if not stream_url:
         return
     
     cap = cv2.VideoCapture(stream_url)
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    
     if not cap.isOpened():
         print(f"[Stream] Failed to open: {stream_url}")
         return
 
-    # Set some optimizations
-    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    print(f"[Stream] Opened stream: {stream_url}")
+    
+    # Check if AI detection is available
+    use_ai = enable_detection and vehicle_detector is not None
+    if use_ai:
+        print(f"[Stream] AI detection ENABLED for {stream_url}")
+    else:
+        print(f"[Stream] AI detection disabled or not available for {stream_url}")
     
     try:
+        frame_count = 0
+        detection_count = 0
         while True:
             success, frame = cap.read()
             if not success:
-                # Try to re-open if connection lost
+                print(f"[Stream] Lost connection to {stream_url}, attempting reconnect...")
                 cap.release()
+                time.sleep(0.5)
                 cap = cv2.VideoCapture(stream_url)
+                cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
                 if not cap.isOpened():
+                    print(f"[Stream] Reconnect failed for {stream_url}")
                     break
                 continue
             
-            # Reduce quality/size for better performance in MJPEG
-            # (Optional: Resize if stream is too high res)
-            ret, buffer = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 60])
+            # Run AI detection if enabled
+            if use_ai:
+                try:
+                    # Detect and annotate vehicles
+                    frame, detections = vehicle_detector.detect_and_annotate(
+                        frame,
+                        color=(0, 255, 0),  # Green boxes
+                        thickness=2
+                    )
+                    detection_count += len(detections)
+                    
+                    # Add detection info overlay
+                    cv2.putText(
+                        frame,
+                        f"Vehicles: {len(detections)}",
+                        (10, 30),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.7,
+                        (0, 255, 255),
+                        2
+                    )
+                    cv2.putText(
+                        frame,
+                        "AI: ON",
+                        (10, 60),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.6,
+                        (0, 255, 0),
+                        2
+                    )
+                except Exception as e:
+                    # If detection fails, just use raw frame
+                    if frame_count % 100 == 0:
+                        print(f"[Stream] Detection error: {e}")
+            
+            # Encode frame to JPEG
+            ret, buffer = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
             if not ret:
                 continue
                 
@@ -555,12 +631,22 @@ async def generate_camera_stream(stream_url: str):
             yield (b'--frame\r\n'
                    b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
             
-            # Short sleep to prevent CPU hogging and control frame rate
-            await asyncio.sleep(0.01) 
+            frame_count += 1
+            if frame_count % 100 == 0:
+                if use_ai:
+                    print(f"[Stream] Streamed {frame_count} frames, {detection_count} total detections from {stream_url}")
+                else:
+                    print(f"[Stream] Streamed {frame_count} frames from {stream_url}")
+            
+            # Small delay to control frame rate (approximately 20 FPS for AI processing)
+            time.sleep(0.05)
+    except GeneratorExit:
+        print(f"[Stream] Client disconnected from {stream_url}")
     except Exception as e:
         print(f"[Stream] Error streaming {stream_url}: {e}")
     finally:
         cap.release()
+        print(f"[Stream] Closed stream: {stream_url}")
 
 
 async def generate_buffered_stream(camera_id: str):
@@ -646,7 +732,7 @@ async def get_camera_stream_proxy(camera_id: str):
         
     print(f"[Stream] Using OpenCV proxy for {camera_id}: {stream_url}")
     return StreamingResponse(
-        generate_camera_stream(stream_url),
+        generate_camera_stream_sync(stream_url),
         media_type="multipart/x-mixed-replace; boundary=frame"
     )
 
