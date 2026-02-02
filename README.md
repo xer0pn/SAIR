@@ -1,104 +1,65 @@
-# SAIR - Smart Accident Identification and Response System
+# SAIR - Smart Accident Identification and Response System 🚦🚔
 
-Real-time accident detection system using AI-powered video analysis.
+SAIR is a state-of-the-art AI surveillance dashboard designed to detect traffic accidents and congestion in real-time. It integrates YOLOv8 computer vision, an RTSP streaming infrastructure, and a modern React dashboard.
 
-## Quick Start
+---
 
-### 1. Install Dependencies
+## 🚀 Quick Start (One-Click Run)
 
-```bash
-cd sair_project
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-pip install -r requirements.txt
-```
+We have made the system seamless to run for any developer on any OS.
 
-### 2. Run with Webcam (No Hardware Needed)
+### 1. Requirements
+Ensure you have **Python 3.10+** and **Node.js** installed on your system.
 
-```bash
-python main.py
-```
+### 2. Launch the System
+- **macOS / Linux**: Double-click `run_sair.command` (or run `python3 launcher.py`).
+- **Windows**: Double-click `run_sair.bat`.
 
-This will:
-- Open your webcam for video input
-- Start the detection engine
-- Launch the dashboard at http://localhost:8000
+**The launcher will automatically:**
+- ✅ Check and install Python dependencies.
+- ✅ Build the React Dashboard frontend.
+- ✅ Start the **MediaMTX** RTSP server.
+- ✅ Launch the **AI Backend & Engine**.
+- ✅ Open the dashboard in your browser at `http://localhost:3000`.
 
-### 3. Test with Video File
+---
 
-```bash
-python main.py --source file --file path/to/traffic_video.mp4
-```
+## 🛠️ Key Features
 
-## Usage Options
+- **AI Detection**: Real-time vehicle detection (Cars, Trucks, Buses, Cycles) using YOLOv8.
+- **Incident Engine**: Automatically identifies stationary vehicles and potential accidents.
+- **Live Surveillance**: Modern dashboard with Grid/List view toggles and status filtering.
+- **RTSP Infrastructure**: High-performance streaming with automated transcoding.
+- **Multi-Server Orchestration**: Seamlessly manages multiple backend processes.
 
-```bash
-# Run with webcam
-python main.py --source webcam
+---
 
-# Run with video file
-python main.py --source file --file test_video.mp4
+## 📂 Project Structure
 
-# Run without display window (headless)
-python main.py --no-display
+- **`models/`**: Centralized AI weights (`yolov8n.pt`).
+- **`sair-dashboard/`**: React + Vite frontend and FastAPI backend server.
+- **`detection/`**: Core AI modules for detection, tracking, and accident identification.
+- **`engine/`**: The main SAIR processing engine logic.
+- **`core/`**: Hardware and database abstraction layers.
+- **`config/`**: System-wide parameters in `config.yaml`.
+- **`models/`**: AI model weights.
 
-# Run dashboard only (no detection)
-python main.py --dashboard-only
+---
 
-# Custom stationary threshold (default: 60 seconds)
-python main.py --threshold 30
-```
+## ⚙️ Configuration
 
-## Configuration
+Customize the system behavior via `config/config.yaml`:
+- **Detection**: Tweak confidence thresholds and stationary time.
+- **Video**: Change sources from local files to RTSP or ESP32-CAM.
+- **Hardware**: Toggle between Mock and Physical ESP32 output modes.
 
-Edit `config/config.yaml` to customize:
+---
 
-- Detection model and thresholds
-- Video source settings
-- Hardware output mode (mock/esp32)
-- Database settings
-- Dashboard port
+## 📝 Future Development
+- **Supabase Integration**: Migration scripts are available in `database/` for scaling to cloud-based incident logging.
+- **Edge Deployment**: Optimized for deployment on low-power edge devices with ESP32-CAM support.
 
-## When Hardware Arrives
+---
 
-1. Update WiFi credentials in ESP32 firmware files
-2. Flash firmware to ESP32-CAM and ESP32 controller
-3. Update `config/config.yaml`:
-   ```yaml
-   video:
-     source: "esp32"
-     esp32_url: "http://<ESP32-CAM-IP>:81/stream"
-
-   hardware:
-     output_mode: "esp32"
-     esp32_controller_ip: "<ESP32-Controller-IP>"
-   ```
-4. Run `python main.py` - no code changes needed!
-
-## Project Structure
-
-```
-sair_project/
-├── core/                 # Abstractions (video, hardware, database)
-├── detection/            # AI detection modules
-├── engine/               # Main SAIR engine
-├── dashboard/            # Web interface
-├── esp32_firmware/       # Arduino code for ESP32
-├── config/               # Configuration files
-├── main.py               # Entry point
-└── requirements.txt      # Python dependencies
-```
-
-## Controls
-
-When running with display:
-- `q` - Quit
-- `r` - Reset tracker
-
-## Dashboard
-
-Access at http://localhost:8000 to see:
-- System status
-- Lane status (normal/blocked)
-- Active accident alerts
-- Incident history
+### 🛡️ Professional Standalone System
+*Built for the MemoryCloud Graduation Project (Semester 7 Fall 2025).*
