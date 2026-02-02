@@ -1,0 +1,200 @@
+
+import React, { useState, useEffect } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
+import { ArrowLeft, Activity, Calendar } from 'lucide-react';
+import { AreaChart, Area, Tooltip, ResponsiveContainer, XAxis } from 'recharts';
+import { CameraStatus } from '../types';
+import { useCameras } from '../context/CameraContext';
+import { useIncidents } from '../context/IncidentContext';
+import { getHourlyTraffic, TrafficData } from '../services/api';
+
+export const CameraDetails: React.FC = () => {
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const { cameras } = useCameras();
+  const { getIncidentsByCamera } = useIncidents();
+
+  const camera = cameras.find(c => c.id === id);
+  const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'HISTORY'>('OVERVIEW');
+  const [trafficData, setTrafficData] = useState<TrafficData[]>([]);
+
+  useEffect(() => {
+    if (camera) {
+      getHourlyTraffic(camera.id)
+        .then(data => setTrafficData(data))
+        .catch(err => console.error('Failed to fetch traffic data:', err));
+    }
+  }, [camera]);
+
+  if (!camera) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full text-slate-500">
+        <h2 className="text-xl font-bold text-white mb-2">Camera Not Found</h2>
+        <button onClick={() => navigate('/surveillance')} className="text-yellow-400 hover:underline">Return to Surveillance</button>
+      </div>
+    );
+  }
+
+  // Filter incidents for this camera using Context
+  const cameraIncidents = getIncidentsByCamera(camera.id);
+
+  // Fallback traffic data for chart
+  const chartData = trafficData.length > 0 ? trafficData : [
+    { time: '—', vehicles: 0, avgSpeed: 0 }
+  ];
+
+  return (
+    <div className="space-y-6 animate-in fade-in duration-500">
+      {/* Header / Nav */}
+      <div className="flex items-center space-x-4">
+        <button
+          onClick={() => navigate(-1)}
+          className="p-2 rounded-full bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white transition-colors border border-white/5"
+        >
+          <ArrowLeft className="w-5 h-5" />
+        </button>
+        <div>
+          <h1 className="text-2xl font-bold text-white tracking-wide">{camera.name}</h1>
+          <div className="flex items-center space-x-2 text-xs font-mono mt-1">
+            <span className="text-slate-400 uppercase tracking-widest">{camera.location}</span>
+            <span className="text-slate-600">•</span>
+            <span className={`px-2 py-0.5 rounded ${camera.status === CameraStatus.ONLINE ? 'bg-green-500/10 text-green-400 border border-green-500/20' : 'bg-red-500/10 text-red-400'}`}>
+              {camera.status}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+        {/* Main Feed Section */}
+        <div className="lg:col-span-2 space-y-6">
+          {/* Live Feed Container */}
+          <div className="glass-card rounded-3xl overflow-hidden relative aspect-video border border-white/10 shadow-2xl group">
+            <div className="absolute inset-0 bg-black/50 flex items-center justify-center z-0">
+              <Activity className="w-10 h-10 text-slate-700 animate-pulse" />
+            </div>
+            <img
+              src={camera.feedUrl}
+              alt="Live Feed"
+              className="relative z-10 w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity"
+            />
+
+            {/* Feed Overlay */}
+            <div className="absolute top-4 left-4 z-20 flex items-center space-x-2">
+              <div className="px-2 py-1 bg-red-600 text-white text-[10px] font-bold rounded animate-pulse">LIVE</div>
+              <div className="px-2 py-1 bg-black/60 backdrop-blur border border-white/10 text-white text-[10px] font-mono rounded">REC • 1080p</div>
+            </div>
+            <div className="absolute bottom-4 right-4 z-20 text-[10px] text-slate-300 font-mono bg-black/60 px-2 py-1 rounded backdrop-blur border border-white/10">
+              {new Date().toLocaleTimeString()}
+            </div>
+          </div>
+
+          {/* Traffic Graph */}
+          <div className="glass-panel rounded-2xl p-6 h-64 w-full">
+            <h3 className="text-sm font-bold text-white mb-4 uppercase tracking-widest flex items-center">
+              <span className="w-1.5 h-4 bg-yellow-400 rounded-full mr-2"></span>
+              Traffic Density (24h)
+            </h3>
+            <div className="w-full h-full pb-6">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={chartData}>
+                  <defs>
+                    <linearGradient id="goldGradient" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#facc15" stopOpacity={0.2} />
+                      <stop offset="95%" stopColor="#facc15" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <XAxis dataKey="time" stroke="#64748b" fontSize={10} axisLine={false} tickLine={false} />
+                  <Tooltip
+                    contentStyle={{ backgroundColor: '#111', border: '1px solid #333', borderRadius: '8px', color: '#fff' }}
+                    itemStyle={{ color: '#facc15' }}
+                  />
+                  <Area type="monotone" dataKey="vehicles" stroke="#facc15" strokeWidth={2} fill="url(#goldGradient)" />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        </div>
+
+        {/* Sidebar Info / History */}
+        <div className="glass-panel rounded-3xl p-6 flex flex-col h-full">
+          <div className="flex space-x-2 mb-6 p-1 bg-white/5 rounded-xl border border-white/5">
+            <button
+              onClick={() => setActiveTab('OVERVIEW')}
+              className={`flex-1 py-2 text-xs font-bold uppercase tracking-wider rounded-lg transition-all ${activeTab === 'OVERVIEW' ? 'bg-yellow-400 text-black shadow-lg' : 'text-slate-400 hover:text-white'}`}
+            >
+              Overview
+            </button>
+            <button
+              onClick={() => setActiveTab('HISTORY')}
+              className={`flex-1 py-2 text-xs font-bold uppercase tracking-wider rounded-lg transition-all ${activeTab === 'HISTORY' ? 'bg-yellow-400 text-black shadow-lg' : 'text-slate-400 hover:text-white'}`}
+            >
+              Incident Log
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto pr-2 custom-scrollbar">
+            {activeTab === 'OVERVIEW' ? (
+              <div className="space-y-6">
+                <div className="space-y-4">
+                  <h4 className="text-xs font-bold text-slate-500 uppercase">Camera Info</h4>
+                  <div className="p-4 bg-white/5 rounded-xl border border-white/5 space-y-3">
+                    <div className="flex justify-between text-sm">
+                      <span className="text-slate-400">Camera ID</span>
+                      <span className="text-white font-mono">{camera.id}</span>
+                    </div>
+                    <div className="flex justify-between text-sm">
+                      <span className="text-slate-400">Location</span>
+                      <span className="text-white font-mono">{camera.location}</span>
+                    </div>
+                    <div className="flex justify-between text-sm">
+                      <span className="text-slate-400">Coordinates</span>
+                      <span className="text-white font-mono text-xs">{camera.coordinates.lat.toFixed(4)}, {camera.coordinates.lng.toFixed(4)}</span>
+                    </div>
+                    <div className="flex justify-between text-sm">
+                      <span className="text-slate-400">Status</span>
+                      <span className={`font-mono ${camera.status === CameraStatus.ONLINE ? 'text-green-400' : 'text-red-400'}`}>{camera.status}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-4">
+                  <h4 className="text-xs font-bold text-slate-500 uppercase">Stream Info</h4>
+                  <div className="flex items-center p-3 bg-white/5 rounded-xl border border-white/5">
+                    <Activity className="w-5 h-5 text-yellow-400 mr-3" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-white">Stream URL</p>
+                      <p className="text-xs text-slate-400 truncate">{camera.feedUrl || 'Not configured'}</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {cameraIncidents.length === 0 ? (
+                  <div className="text-center py-10 text-slate-500">
+                    <p>No incidents recorded for this camera.</p>
+                  </div>
+                ) : (
+                  cameraIncidents.map(inc => (
+                    <div key={inc.id} className="p-4 bg-white/5 hover:bg-white/10 rounded-xl border border-white/5 transition-colors cursor-pointer group">
+                      <div className="flex justify-between items-start mb-2">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${inc.severity === 'CRITICAL' ? 'bg-red-500/20 text-red-400' : 'bg-yellow-500/20 text-yellow-400'}`}>
+                          {inc.severity}
+                        </span>
+                        <span className="text-[10px] text-slate-500 font-mono">{new Date(inc.timestamp).toLocaleDateString()}</span>
+                      </div>
+                      <h5 className="text-sm font-bold text-white mb-1 group-hover:text-yellow-400 transition-colors">{inc.type}</h5>
+                      <p className="text-xs text-slate-400 line-clamp-2">{inc.description}</p>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

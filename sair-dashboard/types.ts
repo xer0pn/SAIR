@@ -1,0 +1,51 @@
+export enum IncidentSeverity {
+  LOW = 'LOW',
+  MEDIUM = 'MEDIUM',
+  HIGH = 'HIGH',
+  CRITICAL = 'CRITICAL'
+}
+
+export enum IncidentType {
+  ACCIDENT = 'Accident',
+  STALLED_VEHICLE = 'Stalled Vehicle',
+  TRAFFIC_JAM = 'Traffic Jam',
+  WRONG_WAY = 'Wrong Way Driving',
+  PEDESTRIAN = 'Pedestrian on Road'
+}
+
+export enum CameraStatus {
+  ONLINE = 'Online',
+  OFFLINE = 'Offline',
+  MAINTENANCE = 'Maintenance'
+}
+
+export interface Coordinates {
+  lat: number;
+  lng: number;
+}
+
+export interface Camera {
+  id: string;
+  name: string;
+  location: string;
+  status: CameraStatus;
+  coordinates: Coordinates;
+  feedUrl: string; // Placeholder URL
+}
+
+export interface Incident {
+  id: string;
+  cameraId: string;
+  type: IncidentType;
+  severity: IncidentSeverity;
+  timestamp: string;
+  description: string;
+  resolved: boolean;
+  thumbnailUrl: string;
+}
+
+export interface TrafficStat {
+  time: string;
+  vehicles: number;
+  avgSpeed: number;
+}

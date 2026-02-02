@@ -1,0 +1,172 @@
+"""
+Accident detector for SAIR.
+Identifies accidents based on stationary vehicle detection.
+"""
+
+from dataclasses import dataclass, field
+from typing import List, Dict, Optional, Set
+from datetime import datetime
+from .vehicle_tracker import TrackedVehicle
+
+
+@dataclass
+class AccidentEvent:
+    """Represents a detected accident event."""
+    id: str
+    vehicle_id: int
+    lane: int
+    confidence: float
+    duration_seconds: float
+    severity: str  # "low", "medium", "high"
+    timestamp: str
+    vehicle_class: str
+    bbox: tuple
+    centroid: tuple
+    is_new: bool = True  # True if just detected this frame
+
+
+class AccidentDetector:
+    """Detects accidents based on stationary vehicles.
+
+    Logic:
+    - Vehicle stationary for >60 seconds = potential accident
+    - Filters out false positives (traffic jams, parking)
+    - Assigns severity based on duration
+    """
+
+    def __init__(
+        self,
+        stationary_threshold: float = 60.0,
+        min_confidence: float = 0.5,
+        traffic_jam_threshold: int = 3
+    ):
+        """Initialize accident detector.
+
+        Args:
+            stationary_threshold: Seconds before considering vehicle as accident
+            min_confidence: Minimum detection confidence to consider
+            traffic_jam_threshold: If this many vehicles stopped in same lane,
+                                   it's likely a traffic jam, not accident
+        """
+        self.stationary_threshold = stationary_threshold
+        self.min_confidence = min_confidence
+        self.traffic_jam_threshold = traffic_jam_threshold
+
+        # Track active accidents (vehicle_id -> AccidentEvent)
+        self.active_accidents: Dict[int, AccidentEvent] = {}
+        self._next_event_id = 1
+
+    def _get_severity(self, duration: float) -> str:
+        """Determine accident severity based on duration."""
+        if duration < 120:  # < 2 minutes
+            return "low"
+        elif duration < 300:  # < 5 minutes
+            return "medium"
+        else:
+            return "high"
+
+    def _is_traffic_jam(
+        self,
+        vehicles: List[TrackedVehicle],
+        lane: int
+    ) -> bool:
+        """Check if multiple stationary vehicles indicate traffic jam."""
+        stationary_in_lane = sum(
+            1 for v in vehicles
+            if v.lane == lane and v.stationary_duration > 10
+        )
+        return stationary_in_lane >= self.traffic_jam_threshold
+
+    def check(
+        self,
+        vehicles: List[TrackedVehicle]
+    ) -> List[AccidentEvent]:
+        """Check for accidents among tracked vehicles.
+
+        Args:
+            vehicles: List of tracked vehicles with lane assignments
+
+        Returns:
+            List of AccidentEvent objects for detected accidents
+        """
+        current_accidents: Dict[int, AccidentEvent] = {}
+        detected_vehicle_ids: Set[int] = set()
+
+        for vehicle in vehicles:
+            # Skip low confidence detections
+            if vehicle.confidence < self.min_confidence:
+                continue
+
+            # Check if stationary long enough
+            if vehicle.stationary_duration < self.stationary_threshold:
+                continue
+
+            # Check if it's a traffic jam (multiple stopped vehicles)
+            if self._is_traffic_jam(vehicles, vehicle.lane):
+                continue
+
+            detected_vehicle_ids.add(vehicle.id)
+
+            # Check if this is an existing accident
+            if vehicle.id in self.active_accidents:
+                event = self.active_accidents[vehicle.id]
+                event.duration_seconds = vehicle.stationary_duration
+                event.severity = self._get_severity(vehicle.stationary_duration)
+                event.is_new = False
+                current_accidents[vehicle.id] = event
+            else:
+                # New accident detected
+                event = AccidentEvent(
+                    id=f"ACC-{self._next_event_id:04d}",
+                    vehicle_id=vehicle.id,
+                    lane=vehicle.lane,
+                    confidence=vehicle.confidence,
+                    duration_seconds=vehicle.stationary_duration,
+                    severity=self._get_severity(vehicle.stationary_duration),
+                    timestamp=datetime.now().isoformat(),
+                    vehicle_class=vehicle.class_name,
+                    bbox=vehicle.bbox,
+                    centroid=vehicle.centroid,
+                    is_new=True
+                )
+                self._next_event_id += 1
+                current_accidents[vehicle.id] = event
+
+        # Update active accidents
+        self.active_accidents = current_accidents
+
+        return list(current_accidents.values())
+
+    def get_active_accidents(self) -> List[AccidentEvent]:
+        """Get list of currently active accidents."""
+        return list(self.active_accidents.values())
+
+    def get_new_accidents(self) -> List[AccidentEvent]:
+        """Get accidents detected in the last check."""
+        return [a for a in self.active_accidents.values() if a.is_new]
+
+    def get_blocked_lanes(self) -> Set[int]:
+        """Get set of lanes currently blocked by accidents."""
+        return {a.lane for a in self.active_accidents.values()}
+
+    def clear(self) -> None:
+        """Clear all active accidents."""
+        self.active_accidents.clear()
+
+    def to_dict_list(self) -> List[Dict]:
+        """Convert active accidents to list of dictionaries for JSON."""
+        return [
+            {
+                'id': a.id,
+                'vehicle_id': a.vehicle_id,
+                'lane': a.lane,
+                'confidence': a.confidence,
+                'duration_seconds': a.duration_seconds,
+                'severity': a.severity,
+                'timestamp': a.timestamp,
+                'vehicle_class': a.vehicle_class,
+                'bbox': a.bbox,
+                'centroid': a.centroid
+            }
+            for a in self.active_accidents.values()
+        ]
