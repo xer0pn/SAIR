@@ -1,3 +1,8 @@
+# Project-specific
+.planning/
+.claude/
+doc/
+
 # Large files
 *.mp4
 *.pt
