@@ -3,12 +3,14 @@
 .claude/
 doc/
 
-# Large files
+# Large files & Databases
 *.mp4
 *.pt
 *.pth
 *.onnx
 *.weights
+*.db
+*.sqlite
 
 # Python
 __pycache__/
