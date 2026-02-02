@@ -3,6 +3,7 @@ Vehicle detector using YOLO.
 Detects vehicles (cars, motorcycles, buses, trucks) in video frames.
 """
 
+import os
 from dataclasses import dataclass
 from typing import List, Tuple, Optional
 import numpy as np
@@ -68,14 +69,16 @@ class VehicleDetector:
         try:
             from ultralytics import YOLO
 
-            # YOLOv8 models
-            if self.model_name.startswith('yolov8'):
-                self.model = YOLO(f"{self.model_name}.pt")
-            # YOLOv5 models via ultralytics
-            else:
-                self.model = YOLO(f"{self.model_name}.pt")
+            # Resolve model path
+            project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            model_path = os.path.join(project_root, "models", f"{self.model_name}.pt")
+            
+            # Fallback to current directory if not found in models/ (for development)
+            if not os.path.exists(model_path):
+                model_path = f"{self.model_name}.pt"
 
-            print(f"[VehicleDetector] Loaded {self.model_name} model")
+            self.model = YOLO(model_path)
+            print(f"[VehicleDetector] Loaded {self.model_name} model from {model_path}")
 
         except ImportError:
             print("[VehicleDetector] ultralytics not installed. Run: pip install ultralytics")
