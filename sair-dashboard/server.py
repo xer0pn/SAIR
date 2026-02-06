@@ -1,6 +1,7 @@
 """
 SAIR Dashboard API Server
 FastAPI server providing REST API and WebSocket for the React dashboard.
+Supports both SQLite (local) and Supabase (cloud) databases via config.
 """
 
 import os
@@ -11,9 +12,10 @@ import asyncio
 import threading
 import time
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Any, Set
+from typing import Dict, List, Optional, Any, Set, Union
 from contextlib import asynccontextmanager
 
+import yaml
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Query, File, UploadFile
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, StreamingResponse
@@ -24,6 +26,9 @@ import cv2  # OpenCV for stream processing
 # Add project root to path for detection module imports
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PROJECT_ROOT)
+
+# Import database abstraction
+from core.database import create_database, SQLiteDatabase, Database
 
 # Try to import detection module
 vehicle_detector = None
@@ -44,33 +49,54 @@ except Exception as e:
 
 # ==================== Configuration ====================
 
-DATABASE_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "sair.db")
+CONFIG_PATH = os.path.join(PROJECT_ROOT, "config", "config.yaml")
+DATABASE_PATH = os.path.join(PROJECT_ROOT, "sair.db")
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "dist")
+
+# Load configuration
+config = {}
+try:
+    with open(CONFIG_PATH, 'r') as f:
+        config = yaml.safe_load(f)
+    print(f"[Server] Loaded config from {CONFIG_PATH}")
+except FileNotFoundError:
+    print(f"[Server] Config not found at {CONFIG_PATH}, using defaults")
+
+# Get database config
+db_config = config.get('database', {'mode': 'sqlite', 'sqlite_path': DATABASE_PATH})
+if db_config.get('mode') == 'sqlite' and not db_config.get('sqlite_path'):
+    db_config['sqlite_path'] = DATABASE_PATH
+
+# Create database instance
+db: Database = None  # Will be initialized in lifespan
 
 # Frame buffer for detection engine streaming
 frame_buffer: Dict[str, bytes] = {}  # camera_id -> latest JPEG frame
 frame_locks: Dict[str, threading.Lock] = {}  # camera_id -> lock
 
 
-# ==================== Database Helpers ====================
+# ==================== SQLite Helpers (for analytics) ====================
 
-def get_db():
-    """Get database connection with row factory."""
-    conn = sqlite3.connect(DATABASE_PATH)
+def get_sqlite_db():
+    """Get SQLite connection for complex queries not in abstraction."""
+    path = db_config.get('sqlite_path', DATABASE_PATH)
+    conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     return conn
 
 
-def row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
-    """Convert sqlite Row to dictionary."""
+def row_to_dict(row: Union[sqlite3.Row, Dict]) -> Dict[str, Any]:
+    """Convert sqlite Row or dict to dictionary."""
     if row is None:
         return None
+    if isinstance(row, dict):
+        return row
     return dict(row)
 
 
-def init_db():
-    """Initialize database tables if they don't exist."""
-    conn = get_db()
+def init_sqlite_db():
+    """Initialize SQLite database tables if they don't exist (for SQLite mode only)."""
+    conn = get_sqlite_db()
     cursor = conn.cursor()
     
     # Cameras table
@@ -133,7 +159,7 @@ def init_db():
     
     conn.commit()
     conn.close()
-    print(f"[Server] Database initialized: {DATABASE_PATH}")
+    print(f"[Server] SQLite database initialized: {db_config.get('sqlite_path', DATABASE_PATH)}")
 
 
 # ==================== WebSocket Manager ====================
@@ -304,16 +330,16 @@ async def check_camera_health():
         try:
             await asyncio.sleep(30)  # Check every 30 seconds
             
-            conn = get_db()
-            cursor = conn.cursor()
-            cursor.execute("SELECT id, stream_url, status FROM cameras")
-            cameras = cursor.fetchall()
-            conn.close()
+            # Wait for db to be initialized
+            if db is None:
+                continue
+            
+            cameras = db.get_cameras()
             
             for cam in cameras:
-                camera_id = cam['id']
-                stream_url = cam['stream_url']
-                current_status = cam['status']
+                camera_id = cam.get('id') if isinstance(cam, dict) else cam['id']
+                stream_url = cam.get('stream_url') if isinstance(cam, dict) else cam['stream_url']
+                current_status = cam.get('status') if isinstance(cam, dict) else cam['status']
                 
                 # Use the validation helper
                 is_valid, message = validate_stream_url(stream_url, timeout=5)
@@ -321,14 +347,7 @@ async def check_camera_health():
                 
                 # Update if status changed
                 if new_status != current_status:
-                    conn = get_db()
-                    cursor = conn.cursor()
-                    cursor.execute(
-                        "UPDATE cameras SET status = ? WHERE id = ?",
-                        (new_status, camera_id)
-                    )
-                    conn.commit()
-                    conn.close()
+                    db.update_camera(camera_id, {'status': new_status})
                     
                     print(f"[HealthCheck] Camera {camera_id}: {current_status} -> {new_status} ({message})")
                     
@@ -351,9 +370,19 @@ async def check_camera_health():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup and shutdown events."""
-    global health_check_task
+    global health_check_task, db
     
-    init_db()
+    # Initialize database based on config mode
+    db_mode = db_config.get('mode', 'sqlite')
+    print(f"[Server] Database mode: {db_mode}")
+    
+    if db_mode == 'sqlite':
+        init_sqlite_db()
+        db = SQLiteDatabase(db_path=db_config.get('sqlite_path', DATABASE_PATH))
+    else:
+        # Supabase mode - tables should already exist via migration SQL
+        db = create_database(db_config)
+        print("[Server] Connected to Supabase database")
     
     # Start camera health check background task
     health_check_task = asyncio.create_task(check_camera_health())
@@ -377,46 +406,30 @@ app = FastAPI(title="SAIR Dashboard API", lifespan=lifespan)
 @app.get("/api/cameras")
 async def get_cameras():
     """Get all cameras."""
-    conn = get_db()
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM cameras ORDER BY name")
-    rows = cursor.fetchall()
-    conn.close()
-    return [row_to_dict(row) for row in rows]
+    cameras = db.get_cameras()
+    return [row_to_dict(cam) for cam in cameras]
 
 
 @app.get("/api/cameras/{camera_id}")
 async def get_camera(camera_id: str):
     """Get a single camera by ID."""
-    conn = get_db()
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM cameras WHERE id = ?", (camera_id,))
-    row = cursor.fetchone()
-    conn.close()
-    
-    if not row:
+    camera = db.get_camera(camera_id)
+    if not camera:
         raise HTTPException(status_code=404, detail="Camera not found")
-    return row_to_dict(row)
+    return row_to_dict(camera)
 
 
 @app.post("/api/cameras")
 async def create_camera(camera: CameraCreate):
     """Add a new camera."""
-    conn = get_db()
-    cursor = conn.cursor()
-    
-    try:
-        cursor.execute('''
-            INSERT INTO cameras (id, name, location, status, latitude, longitude, stream_url)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        ''', (camera.id, camera.name, camera.location, camera.status, 
-              camera.latitude, camera.longitude, camera.stream_url))
-        conn.commit()
-    except sqlite3.IntegrityError:
-        conn.close()
+    # Check if camera already exists
+    existing = db.get_camera(camera.id)
+    if existing:
         raise HTTPException(status_code=400, detail="Camera ID already exists")
     
-    conn.close()
+    success = db.add_camera(camera.model_dump())
+    if not success:
+        raise HTTPException(status_code=500, detail="Failed to add camera")
     
     # Broadcast to WebSocket clients
     await manager.broadcast({
@@ -430,36 +443,19 @@ async def create_camera(camera: CameraCreate):
 @app.put("/api/cameras/{camera_id}")
 async def update_camera(camera_id: str, updates: CameraUpdate):
     """Update an existing camera."""
-    conn = get_db()
-    cursor = conn.cursor()
+    update_data = {k: v for k, v in updates.model_dump(exclude_unset=True).items() if v is not None}
     
-    # Build dynamic UPDATE query
-    update_fields = []
-    values = []
-    for field, value in updates.model_dump(exclude_unset=True).items():
-        if value is not None:
-            update_fields.append(f"{field} = ?")
-            values.append(value)
-    
-    if not update_fields:
-        conn.close()
+    if not update_data:
         return {"status": "no changes"}
     
-    values.append(camera_id)
-    query = f"UPDATE cameras SET {', '.join(update_fields)} WHERE id = ?"
-    cursor.execute(query, values)
-    conn.commit()
-    
-    if cursor.rowcount == 0:
-        conn.close()
+    success = db.update_camera(camera_id, update_data)
+    if not success:
         raise HTTPException(status_code=404, detail="Camera not found")
-    
-    conn.close()
     
     # Broadcast update
     await manager.broadcast({
         "type": "camera_updated",
-        "data": {"id": camera_id, **updates.model_dump(exclude_unset=True)}
+        "data": {"id": camera_id, **update_data}
     })
     
     return {"status": "success"}
@@ -468,16 +464,9 @@ async def update_camera(camera_id: str, updates: CameraUpdate):
 @app.delete("/api/cameras/{camera_id}")
 async def delete_camera(camera_id: str):
     """Delete a camera."""
-    conn = get_db()
-    cursor = conn.cursor()
-    cursor.execute("DELETE FROM cameras WHERE id = ?", (camera_id,))
-    conn.commit()
-    
-    if cursor.rowcount == 0:
-        conn.close()
+    success = db.delete_camera(camera_id)
+    if not success:
         raise HTTPException(status_code=404, detail="Camera not found")
-    
-    conn.close()
     
     # Broadcast deletion
     await manager.broadcast({
@@ -502,17 +491,12 @@ async def validate_stream(body: StreamValidation):
 @app.get("/api/cameras/{camera_id}/health")
 async def check_camera_health_manual(camera_id: str):
     """Manually trigger a health check for a specific camera."""
-    conn = get_db()
-    cursor = conn.cursor()
-    cursor.execute("SELECT id, stream_url, status FROM cameras WHERE id = ?", (camera_id,))
-    row = cursor.fetchone()
-    conn.close()
-    
-    if not row:
+    camera = db.get_camera(camera_id)
+    if not camera:
         raise HTTPException(status_code=404, detail="Camera not found")
     
-    stream_url = row['stream_url']
-    current_status = row['status']
+    stream_url = camera.get('stream_url') if isinstance(camera, dict) else camera['stream_url']
+    current_status = camera.get('status') if isinstance(camera, dict) else camera['status']
     
     # Validate the stream
     is_valid, message = validate_stream_url(stream_url, timeout=5)
@@ -520,14 +504,7 @@ async def check_camera_health_manual(camera_id: str):
     
     # Update status if changed
     if new_status != current_status:
-        conn = get_db()
-        cursor = conn.cursor()
-        cursor.execute(
-            "UPDATE cameras SET status = ? WHERE id = ?",
-            (new_status, camera_id)
-        )
-        conn.commit()
-        conn.close()
+        db.update_camera(camera_id, {'status': new_status})
         
         # Broadcast status change
         await manager.broadcast({
@@ -707,16 +684,11 @@ async def upload_frame(camera_id: str, file: UploadFile = File(...)):
 @app.get("/api/cameras/{camera_id}/stream")
 async def get_camera_stream_proxy(camera_id: str):
     """Proxy camera stream as MJPEG. Checks frame buffer first, then falls back to RTSP/OpenCV."""
-    conn = get_db()
-    cursor = conn.cursor()
-    cursor.execute("SELECT stream_url, status FROM cameras WHERE id = ?", (camera_id,))
-    row = cursor.fetchone()
-    conn.close()
-    
-    if not row:
+    camera = db.get_camera(camera_id)
+    if not camera:
         raise HTTPException(status_code=404, detail="Camera not found")
         
-    stream_url = row['stream_url']
+    stream_url = camera.get('stream_url') if isinstance(camera, dict) else camera['stream_url']
     
     # Priority 1: Check if camera has buffered frames (detection engine streaming)
     if camera_id in frame_buffer:
@@ -747,45 +719,36 @@ async def get_incidents(
     end_date: Optional[str] = None
 ):
     """Get incidents with optional filtering."""
-    conn = get_db()
-    cursor = conn.cursor()
+    # Use database abstraction
+    all_incidents = db.get_incidents(limit=limit)
     
-    query = "SELECT * FROM incidents"
-    conditions = []
-    params = []
-    
-    if status:
-        conditions.append("status = ?")
-        params.append(status)
-    
-    if start_date:
-        conditions.append("timestamp >= ?")
-        params.append(start_date)
-    
-    if end_date:
-        conditions.append("timestamp <= ?")
-        params.append(end_date)
-    
-    if conditions:
-        query += " WHERE " + " AND ".join(conditions)
-    
-    query += " ORDER BY timestamp DESC LIMIT ?"
-    params.append(limit)
-    
-    cursor.execute(query, params)
-    rows = cursor.fetchall()
-    conn.close()
-    
+    # Apply filters in memory
     incidents = []
-    for row in rows:
-        inc = row_to_dict(row)
-        # Parse metadata JSON
-        if inc.get('metadata'):
+    for inc in all_incidents:
+        row = row_to_dict(inc)
+        
+        # Filter by status if provided
+        if status and row.get('status') != status:
+            continue
+        
+        # Filter by date range if provided
+        if start_date:
+            inc_timestamp = row.get('timestamp', '')
+            if inc_timestamp < start_date:
+                continue
+        if end_date:
+            inc_timestamp = row.get('timestamp', '')
+            if inc_timestamp > end_date:
+                continue
+        
+        # Parse metadata JSON if string
+        if row.get('metadata') and isinstance(row['metadata'], str):
             try:
-                inc['metadata'] = json.loads(inc['metadata'])
+                row['metadata'] = json.loads(row['metadata'])
             except json.JSONDecodeError:
                 pass
-        incidents.append(inc)
+        
+        incidents.append(row)
     
     return incidents
 
@@ -793,21 +756,9 @@ async def get_incidents(
 @app.post("/api/incidents/{incident_id}/resolve")
 async def resolve_incident(incident_id: int):
     """Mark an incident as resolved."""
-    conn = get_db()
-    cursor = conn.cursor()
-    
-    cursor.execute('''
-        UPDATE incidents 
-        SET status = 'resolved', resolved_at = ? 
-        WHERE id = ?
-    ''', (datetime.now().isoformat(), incident_id))
-    conn.commit()
-    
-    if cursor.rowcount == 0:
-        conn.close()
+    success = db.resolve_incident(incident_id)
+    if not success:
         raise HTTPException(status_code=404, detail="Incident not found")
-    
-    conn.close()
     
     # Broadcast resolution
     await manager.broadcast({
@@ -823,13 +774,8 @@ async def resolve_incident(incident_id: int):
 @app.get("/api/settings")
 async def get_settings():
     """Get all settings."""
-    conn = get_db()
-    cursor = conn.cursor()
-    cursor.execute("SELECT key, value FROM settings")
-    rows = cursor.fetchall()
-    conn.close()
-    
-    settings = {
+    # Default settings
+    defaults = {
         "notifications": True,
         "soundAlerts": True,
         "aiSensitivity": 75,
@@ -837,33 +783,21 @@ async def get_settings():
         "darkMode": True
     }
     
-    for row in rows:
-        key, value = row['key'], row['value']
-        try:
-            settings[key] = json.loads(value)
-        except json.JSONDecodeError:
-            settings[key] = value
+    # Get settings from database and merge with defaults
+    stored_settings = db.get_settings()
+    defaults.update(stored_settings)
     
-    return settings
+    return defaults
 
 
 @app.put("/api/settings")
 async def update_settings(updates: SettingsUpdate):
     """Update settings."""
-    conn = get_db()
-    cursor = conn.cursor()
+    update_data = {k: v for k, v in updates.model_dump(exclude_unset=True).items() if v is not None}
     
-    for key, value in updates.model_dump(exclude_unset=True).items():
-        if value is not None:
-            json_value = json.dumps(value)
-            cursor.execute('''
-                INSERT INTO settings (key, value, updated_at)
-                VALUES (?, ?, ?)
-                ON CONFLICT(key) DO UPDATE SET value = ?, updated_at = ?
-            ''', (key, json_value, datetime.now().isoformat(), json_value, datetime.now().isoformat()))
+    if update_data:
+        db.update_settings(update_data)
     
-    conn.commit()
-    conn.close()
     return {"status": "success"}
 
 
@@ -872,60 +806,44 @@ async def update_settings(updates: SettingsUpdate):
 @app.get("/api/analytics")
 async def get_analytics():
     """Get dashboard analytics."""
-    conn = get_db()
-    cursor = conn.cursor()
+    # Get data using database abstraction
+    cameras = db.get_cameras()
+    incidents = db.get_incidents(limit=1000)  # Get more for accurate stats
     
-    # Total incidents
-    cursor.execute("SELECT COUNT(*) as count FROM incidents")
-    total_incidents = cursor.fetchone()['count']
+    total_cameras = len(cameras)
+    online_cameras = sum(1 for c in cameras if (c.get('status') if isinstance(c, dict) else c['status']) == 'online')
     
-    # Active incidents
-    cursor.execute("SELECT COUNT(*) as count FROM incidents WHERE status = 'active'")
-    active_incidents = cursor.fetchone()['count']
-    
-    # Resolved incidents
+    total_incidents = len(incidents)
+    active_incidents = sum(1 for i in incidents if (i.get('status') if isinstance(i, dict) else i['status']) == 'active')
     resolved_incidents = total_incidents - active_incidents
     
-    # Total cameras
-    cursor.execute("SELECT COUNT(*) as count FROM cameras")
-    total_cameras = cursor.fetchone()['count']
-    
-    # Online cameras
-    cursor.execute("SELECT COUNT(*) as count FROM cameras WHERE status = 'online'")
-    online_cameras = cursor.fetchone()['count']
-    
     # Severity breakdown
-    cursor.execute('''
-        SELECT severity, COUNT(*) as count 
-        FROM incidents 
-        GROUP BY severity
-    ''')
-    severity_breakdown = {row['severity']: row['count'] for row in cursor.fetchall()}
+    severity_breakdown = {}
+    for i in incidents:
+        severity = i.get('severity') if isinstance(i, dict) else i['severity']
+        severity_breakdown[severity] = severity_breakdown.get(severity, 0) + 1
     
     # Type breakdown
-    cursor.execute('''
-        SELECT incident_type, COUNT(*) as count 
-        FROM incidents 
-        GROUP BY incident_type
-    ''')
-    type_breakdown = {row['incident_type']: row['count'] for row in cursor.fetchall()}
+    type_breakdown = {}
+    for i in incidents:
+        inc_type = i.get('incident_type') if isinstance(i, dict) else i['incident_type']
+        type_breakdown[inc_type] = type_breakdown.get(inc_type, 0) + 1
     
     # Calculate average response time from resolved incidents
     avg_response_time = None
-    cursor.execute('''
-        SELECT timestamp, resolved_at 
-        FROM incidents 
-        WHERE status = 'resolved' AND resolved_at IS NOT NULL
-    ''')
-    resolved_rows = cursor.fetchall()
+    resolved_with_time = [i for i in incidents 
+                         if ((i.get('status') if isinstance(i, dict) else i['status']) == 'resolved' 
+                         and (i.get('resolved_at') if isinstance(i, dict) else i.get('resolved_at')))]
     
-    if resolved_rows:
+    if resolved_with_time:
         total_seconds = 0
         valid_count = 0
-        for row in resolved_rows:
+        for inc in resolved_with_time:
             try:
-                ts = datetime.fromisoformat(row['timestamp'].replace('Z', '+00:00'))
-                resolved = datetime.fromisoformat(row['resolved_at'].replace('Z', '+00:00'))
+                ts_str = inc.get('timestamp') if isinstance(inc, dict) else inc['timestamp']
+                resolved_str = inc.get('resolved_at') if isinstance(inc, dict) else inc['resolved_at']
+                ts = datetime.fromisoformat(str(ts_str).replace('Z', '+00:00'))
+                resolved = datetime.fromisoformat(str(resolved_str).replace('Z', '+00:00'))
                 diff = (resolved - ts).total_seconds()
                 if diff > 0:
                     total_seconds += diff
@@ -946,12 +864,8 @@ async def get_analytics():
                 mins = int((avg_seconds % 3600) // 60)
                 avg_response_time = f"{hours}h {mins}m"
     
-    # AI Accuracy: For now, return null if we can't calculate it
-    # This could be calculated from verified_correct / total_verified incidents
-    # if we add a 'verified' and 'was_correct' field to incidents
+    # AI Accuracy: For now, return null
     ai_accuracy = None
-    
-    conn.close()
     
     return {
         "totalIncidents": total_incidents,
@@ -969,30 +883,10 @@ async def get_analytics():
 @app.get("/api/traffic/hourly")
 async def get_hourly_traffic(camera_id: Optional[str] = None):
     """Get hourly traffic statistics."""
-    conn = get_db()
-    cursor = conn.cursor()
+    # Use database abstraction
+    stats = db.get_traffic_stats(camera_id=camera_id, hours=24)
     
-    if camera_id:
-        cursor.execute('''
-            SELECT timestamp as time, vehicle_count as vehicles, avg_speed as avgSpeed
-            FROM traffic_stats 
-            WHERE camera_id = ?
-            ORDER BY timestamp DESC 
-            LIMIT 24
-        ''', (camera_id,))
-    else:
-        cursor.execute('''
-            SELECT timestamp as time, SUM(vehicle_count) as vehicles, AVG(avg_speed) as avgSpeed
-            FROM traffic_stats 
-            GROUP BY strftime('%Y-%m-%d %H', timestamp)
-            ORDER BY timestamp DESC 
-            LIMIT 24
-        ''')
-    
-    rows = cursor.fetchall()
-    conn.close()
-    
-    if not rows:
+    if not stats:
         # Return sample data if no real data exists yet
         now = datetime.now()
         return [
@@ -1000,24 +894,30 @@ async def get_hourly_traffic(camera_id: Optional[str] = None):
             for i in range(7, -1, -1)
         ]
     
-    return [row_to_dict(row) for row in reversed(rows)]
+    # Transform to expected format
+    result = []
+    for s in reversed(stats):
+        row = row_to_dict(s)
+        result.append({
+            "time": row.get('timestamp', ''),
+            "vehicles": row.get('vehicle_count', 0),
+            "avgSpeed": row.get('avg_speed', 0)
+        })
+    
+    return result
 
 
 @app.post("/api/traffic")
 async def record_traffic(record: TrafficRecord):
     """Record traffic stats from the detection engine."""
-    conn = get_db()
-    cursor = conn.cursor()
-    
     timestamp = record.timestamp or datetime.now().isoformat()
     
-    cursor.execute('''
-        INSERT INTO traffic_stats (timestamp, camera_id, vehicle_count, avg_speed)
-        VALUES (?, ?, ?, ?)
-    ''', (timestamp, record.camera_id, record.vehicle_count, record.avg_speed))
-    
-    conn.commit()
-    conn.close()
+    # Use database abstraction
+    db.log_traffic_stats(
+        camera_id=record.camera_id,
+        vehicle_count=record.vehicle_count,
+        avg_speed=record.avg_speed
+    )
     
     # Broadcast to WebSocket clients
     await manager.broadcast({
@@ -1038,19 +938,13 @@ async def record_traffic(record: TrafficRecord):
 @app.get("/api/status")
 async def get_status():
     """Get system status."""
-    conn = get_db()
-    cursor = conn.cursor()
+    # Use database abstraction
+    cameras = db.get_cameras()
+    incidents = db.get_incidents(limit=100)
     
-    cursor.execute("SELECT COUNT(*) as count FROM cameras WHERE status = 'online'")
-    online_cameras = cursor.fetchone()['count']
-    
-    cursor.execute("SELECT COUNT(*) as count FROM cameras")
-    total_cameras = cursor.fetchone()['count']
-    
-    cursor.execute("SELECT COUNT(*) as count FROM incidents WHERE status = 'active'")
-    active_incidents = cursor.fetchone()['count']
-    
-    conn.close()
+    online_cameras = sum(1 for c in cameras if row_to_dict(c).get('status') == 'online')
+    total_cameras = len(cameras)
+    active_incidents = sum(1 for i in incidents if row_to_dict(i).get('status') == 'active')
     
     return {
         "status": "operational",
@@ -1058,7 +952,7 @@ async def get_status():
         "totalCameras": total_cameras,
         "activeIncidents": active_incidents,
         "wsConnections": len(manager.active_connections),
-        "uptime": "running",  # Could track actual uptime
+        "uptime": "running",
         "timestamp": datetime.now().isoformat()
     }
 
@@ -1122,7 +1016,7 @@ if __name__ == "__main__":
     uvicorn.run(
         "server:app",
         host="0.0.0.0",
-        port=3000,
+        port=8081,
         reload=True,
         log_level="info"
     )

@@ -460,28 +460,8 @@ class SQLiteDatabase(Database):
 class SupabaseDatabase(Database):
     """Supabase cloud database for production deployment.
 
-    Requires a Supabase project with an 'incidents' table.
-
-    Table Schema (run this SQL in Supabase SQL Editor):
-    ```sql
-    CREATE TABLE incidents (
-        id SERIAL PRIMARY KEY,
-        camera_id TEXT NOT NULL,
-        incident_type TEXT NOT NULL,
-        severity TEXT NOT NULL,
-        lane INTEGER NOT NULL,
-        confidence REAL NOT NULL,
-        duration_seconds INTEGER DEFAULT 0,
-        status TEXT DEFAULT 'active',
-        timestamp TIMESTAMPTZ NOT NULL,
-        resolved_at TIMESTAMPTZ,
-        metadata JSONB,
-        created_at TIMESTAMPTZ DEFAULT NOW()
-    );
-
-    CREATE INDEX idx_incidents_status ON incidents(status);
-    CREATE INDEX idx_incidents_timestamp ON incidents(timestamp DESC);
-    ```
+    Requires running the migration SQL in Supabase SQL Editor.
+    See database/supabase_migration.sql for the complete schema.
     """
 
     def __init__(self, url: str, key: str):
@@ -500,7 +480,8 @@ class SupabaseDatabase(Database):
         self.url = url
         self.key = key
         self.client: Client = create_client(url, key)
-        self.table_name = "incidents"
+
+    # ==================== Incident Methods ====================
 
     def log_incident(self, incident: Dict[str, Any]) -> Optional[int]:
         try:
@@ -520,7 +501,7 @@ class SupabaseDatabase(Database):
             if metadata:
                 data['metadata'] = metadata
 
-            response = self.client.table(self.table_name).insert(data).execute()
+            response = self.client.table("incidents").insert(data).execute()
 
             if response.data and len(response.data) > 0:
                 return response.data[0].get('id')
@@ -536,7 +517,7 @@ class SupabaseDatabase(Database):
         status: Optional[str] = None
     ) -> List[Dict[str, Any]]:
         try:
-            query = self.client.table(self.table_name).select("*")
+            query = self.client.table("incidents").select("*")
 
             if status:
                 query = query.eq('status', status)
@@ -553,7 +534,7 @@ class SupabaseDatabase(Database):
     def update_incident(self, incident_id: int, updates: Dict[str, Any]) -> bool:
         try:
             response = (
-                self.client.table(self.table_name)
+                self.client.table("incidents")
                 .update(updates)
                 .eq('id', incident_id)
                 .execute()
@@ -574,6 +555,157 @@ class SupabaseDatabase(Database):
             'status': 'resolved',
             'resolved_at': datetime.now().isoformat()
         })
+
+    # ==================== Camera Methods ====================
+
+    def get_cameras(self) -> List[Dict[str, Any]]:
+        """Get all cameras."""
+        try:
+            response = (
+                self.client.table("cameras")
+                .select("*")
+                .order('name')
+                .execute()
+            )
+            return response.data if response.data else []
+        except Exception as e:
+            print(f"[SupabaseDB] Error getting cameras: {e}")
+            return []
+
+    def get_camera(self, camera_id: str) -> Optional[Dict[str, Any]]:
+        """Get a single camera by ID."""
+        try:
+            response = (
+                self.client.table("cameras")
+                .select("*")
+                .eq('id', camera_id)
+                .execute()
+            )
+            if response.data and len(response.data) > 0:
+                return response.data[0]
+            return None
+        except Exception as e:
+            print(f"[SupabaseDB] Error getting camera: {e}")
+            return None
+
+    def add_camera(self, camera: Dict[str, Any]) -> bool:
+        """Add a new camera."""
+        try:
+            data = {
+                'id': camera.get('id'),
+                'name': camera.get('name'),
+                'location': camera.get('location'),
+                'status': camera.get('status', 'offline'),
+                'latitude': camera.get('latitude'),
+                'longitude': camera.get('longitude'),
+                'stream_url': camera.get('stream_url', ''),
+            }
+            response = self.client.table("cameras").insert(data).execute()
+            return response.data is not None and len(response.data) > 0
+        except Exception as e:
+            print(f"[SupabaseDB] Error adding camera: {e}")
+            return False
+
+    def update_camera(self, camera_id: str, updates: Dict[str, Any]) -> bool:
+        """Update an existing camera."""
+        try:
+            response = (
+                self.client.table("cameras")
+                .update(updates)
+                .eq('id', camera_id)
+                .execute()
+            )
+            return response.data is not None and len(response.data) > 0
+        except Exception as e:
+            print(f"[SupabaseDB] Error updating camera: {e}")
+            return False
+
+    def delete_camera(self, camera_id: str) -> bool:
+        """Delete a camera."""
+        try:
+            response = (
+                self.client.table("cameras")
+                .delete()
+                .eq('id', camera_id)
+                .execute()
+            )
+            return response.data is not None and len(response.data) > 0
+        except Exception as e:
+            print(f"[SupabaseDB] Error deleting camera: {e}")
+            return False
+
+    # ==================== Settings Methods ====================
+
+    def get_settings(self) -> Dict[str, Any]:
+        """Get all settings as a dictionary."""
+        try:
+            response = self.client.table("settings").select("key, value").execute()
+            if not response.data:
+                return {}
+            
+            settings = {}
+            for row in response.data:
+                key = row['key']
+                value = row['value']
+                # JSONB values come as Python objects already
+                settings[key] = value
+            return settings
+        except Exception as e:
+            print(f"[SupabaseDB] Error getting settings: {e}")
+            return {}
+
+    def update_settings(self, settings: Dict[str, Any]) -> bool:
+        """Update settings (upsert)."""
+        try:
+            for key, value in settings.items():
+                # Supabase upsert
+                data = {
+                    'key': key,
+                    'value': value,
+                    'updated_at': datetime.now().isoformat()
+                }
+                self.client.table("settings").upsert(data).execute()
+            return True
+        except Exception as e:
+            print(f"[SupabaseDB] Error updating settings: {e}")
+            return False
+
+    # ==================== Traffic Stats Methods ====================
+
+    def log_traffic_stats(self, stats: Dict[str, Any]) -> Optional[int]:
+        """Log traffic statistics."""
+        try:
+            data = {
+                'timestamp': stats.get('timestamp', datetime.now().isoformat()),
+                'camera_id': stats.get('camera_id'),
+                'vehicle_count': stats.get('vehicle_count', 0),
+                'avg_speed': stats.get('avg_speed'),
+            }
+            response = self.client.table("traffic_stats").insert(data).execute()
+            
+            if response.data and len(response.data) > 0:
+                return response.data[0].get('id')
+            return None
+        except Exception as e:
+            print(f"[SupabaseDB] Error logging traffic stats: {e}")
+            return None
+
+    def get_traffic_stats(self, hours: int = 24, camera_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Get traffic stats for the last N hours."""
+        try:
+            query = self.client.table("traffic_stats").select("*")
+            
+            if camera_id:
+                query = query.eq('camera_id', camera_id)
+            
+            # Limit results (assuming ~6 entries per hour)
+            query = query.order('timestamp', desc=True).limit(hours * 6)
+            response = query.execute()
+            
+            return response.data if response.data else []
+        except Exception as e:
+            print(f"[SupabaseDB] Error getting traffic stats: {e}")
+            return []
 
 
 def create_database(config: dict) -> Database:

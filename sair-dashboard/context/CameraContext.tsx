@@ -33,7 +33,10 @@ function apiToCamera(apiCam: ApiCamera): Camera {
       lat: apiCam.latitude,
       lng: apiCam.longitude,
     },
-    feedUrl: apiCam.stream_url || '/api/stream',
+    // For RTSP streams, use the proxy endpoint; otherwise use the stream_url directly
+    feedUrl: apiCam.stream_url?.startsWith('rtsp://')
+      ? `/api/cameras/${apiCam.id}/stream`
+      : (apiCam.stream_url || `/api/cameras/${apiCam.id}/stream`),
   };
 }
 

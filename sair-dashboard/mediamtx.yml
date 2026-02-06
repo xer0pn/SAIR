@@ -21,10 +21,10 @@ paths:
     runOnInit: ffmpeg -re -stream_loop -1 -i ../tests/test_videos/cars1.mp4 -vf scale=854:480 -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -keyint_min 30 -sc_threshold 0 -b:v 1500k -c:a aac -f rtsp rtsp://localhost:8554/camera1
     runOnInitRestart: yes
     
-  # Camera 2 - cars2.mp4 (Downscaled to 480p to fix artifacts/performance)
+  # Camera 2 - cars2.mp4 (Downscaled to 360p with lower bitrate for 4K source)
   camera2:
     source: publisher
-    runOnInit: ffmpeg -re -stream_loop -1 -i ../tests/test_videos/cars2.mp4 -vf scale=854:480 -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -keyint_min 30 -sc_threshold 0 -b:v 1500k -c:a aac -f rtsp rtsp://localhost:8554/camera2
+    runOnInit: ffmpeg -re -stream_loop -1 -i ../tests/test_videos/cars2.mp4 -vf scale=640:360 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/camera2
     runOnInitRestart: yes
 
 

@@ -11,7 +11,7 @@ DASHBOARD_DIR = "sair-dashboard"
 MODELS_DIR = "models"
 REQS_FILE = "requirements.txt"
 MEDIAMTX_CONFIG = os.path.join(DASHBOARD_DIR, "mediamtx.yml")
-BACKEND_PORT = 3000
+BACKEND_PORT = 8080
 
 def print_banner():
     print("\n" + "=" * 60)

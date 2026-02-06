@@ -26,11 +26,11 @@ hardware:
   esp32_controller_port: 80
 
 database:
-  mode: "sqlite"  # "sqlite" or "supabase"
+  mode: "supabase"  # "sqlite" for local, "supabase" for cloud
   sqlite_path: "sair.db"
-  # Uncomment and fill when using Supabase
-  # supabase_url: ""
-  # supabase_key: ""
+  # Supabase settings (required when mode: "supabase")
+  supabase_url: "https://sqsupuczlnqcywmaprpl.supabase.co"  # https://YOUR_PROJECT.supabase.co
+  supabase_key: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNxc3VwdWN6bG5xY3l3bWFwcnBsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzAyMTczNzcsImV4cCI6MjA4NTc5MzM3N30.gFteD2oTrSMucFUbK9ubAwlouaiUYUyrYoqZwPkOl3U"  # Your anon/service key from Supabase dashboard
 
 dashboard:
   host: "0.0.0.0"
