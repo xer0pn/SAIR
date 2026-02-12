@@ -29,6 +29,7 @@ sys.path.insert(0, PROJECT_ROOT)
 
 # Import database abstraction
 from core.database import create_database, SQLiteDatabase, Database
+from core.hardware_output import create_hardware_output, HardwareOutput
 
 # Try to import detection module
 vehicle_detector = None
@@ -73,6 +74,7 @@ db: Database = None  # Will be initialized in lifespan
 # Frame buffer for detection engine streaming
 frame_buffer: Dict[str, bytes] = {}  # camera_id -> latest JPEG frame
 frame_locks: Dict[str, threading.Lock] = {}  # camera_id -> lock
+hw_output: HardwareOutput = None  # Will be initialized in lifespan
 
 
 # ==================== SQLite Helpers (for analytics) ====================
@@ -243,6 +245,36 @@ class FrameUpload(BaseModel):
     frame_base64: str  # Base64-encoded JPEG
 
 
+# ==================== Signal Models ====================
+
+class SignalCreate(BaseModel):
+    id: str
+    name: str
+    location: str
+    latitude: float
+    longitude: float
+    esp32_url: Optional[str] = None
+    green_duration: int = 30
+    yellow_duration: int = 5
+    red_duration: int = 30
+    schedule: Optional[List[List[Any]]] = []
+
+
+class SignalUpdate(BaseModel):
+    name: Optional[str] = None
+    location: Optional[str] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    status: Optional[str] = None
+    mode: Optional[str] = None
+    esp32_url: Optional[str] = None
+    green_duration: Optional[int] = None
+    yellow_duration: Optional[int] = None
+    red_duration: Optional[int] = None
+    last_cycle_change: Optional[str] = None
+    schedule: Optional[List[List[Any]]] = None
+
+
 # ==================== Camera Health Check ====================
 
 # Global flag to control health check task
@@ -365,16 +397,140 @@ async def check_camera_health():
             await asyncio.sleep(10)  # Wait before retrying on error
 
 
+async def manage_signal_cycles():
+    """Background task to handle automated traffic light cycles."""
+    signals_data = []
+    refresh_counter = 0
+    while True:
+        try:
+            await asyncio.sleep(1)  # Tick every second for timing accuracy
+            refresh_counter += 1
+            
+            if db is None:
+                continue
+            
+            # Refresh signal data from database every 5 seconds to reduce load/spam
+            if not signals_data or refresh_counter >= 5:
+                signals_data = db.get_signals()
+                refresh_counter = 0
+
+            now = datetime.now()
+            current_time_str = now.strftime("%H:%M")
+            
+            for sig in signals_data:
+                # Check for per-signal scheduled rules
+                scheduled_status = None
+                sig_schedule = sig.get('schedule', [])
+                if sig_schedule and isinstance(sig_schedule, list):
+                    for rule in sig_schedule:
+                        if len(rule) >= 3:
+                            start, end, status = rule[0], rule[1], rule[2]
+                            if start <= current_time_str < end:
+                                scheduled_status = status
+                                break
+                            elif start > end: # Overnight rule
+                                if current_time_str >= start or current_time_str < end:
+                                    scheduled_status = status
+                                    break
+                
+                # If a scheduled rule is active, it overrides AUTO mode
+                if scheduled_status and sig.get('mode') == 'AUTO':
+                    if sig.get('status') != scheduled_status:
+                        db.update_signal(sig['id'], {
+                            'status': scheduled_status,
+                            'last_cycle_change': now.isoformat()
+                        })
+                        print(f"[SignalSchedule] Override Signal {sig.get('name', sig['id'])}: {scheduled_status} (Schedule Active)")
+                        
+                        await manager.broadcast({
+                            "type": "signal_updated",
+                            "data": {"id": sig['id'], "status": scheduled_status, "last_cycle_change": now.isoformat()}
+                        })
+                        
+                        if hw_output:
+                            hw_output.send_signal_status(sig['id'], scheduled_status, sig.get('esp32_url'))
+                    continue
+
+                if sig.get('mode') != 'AUTO':
+                    continue
+                
+                # Get timing values
+                green = sig.get('green_duration', 30)
+                yellow = sig.get('yellow_duration', 5)
+                red = sig.get('red_duration', 30)
+                
+                # Get last change time
+                last_change_str = sig.get('last_cycle_change')
+                if not last_change_str:
+                    last_change = now - timedelta(seconds=green + 1)
+                else:
+                    # Robust parsing for ISO format with Z or offsets
+                    try:
+                        # Handle potential 'Z' suffix and other variants
+                        clean_ts = last_change_str.replace('Z', '+00:00')
+                        # Only take the first 26 chars to avoid excessive microsecond precision issues
+                        if '.' in clean_ts and '+' in clean_ts:
+                            parts = clean_ts.split('+')
+                            main_part = parts[0][:26]
+                            clean_ts = main_part + '+' + parts[1]
+                        last_change = datetime.fromisoformat(clean_ts).replace(tzinfo=None)
+                    except Exception as e:
+                        print(f"[SignalCycle] Error parsing timestamp {last_change_str}: {e}")
+                        last_change = now - timedelta(seconds=green + 1)
+                
+                elapsed = (now - last_change).total_seconds()
+                current_status = sig.get('status', 'GREEN')
+                new_status = current_status
+                
+                # Logic for cycle: GREEN -> YELLOW -> RED -> GREEN
+                if current_status == 'GREEN' and elapsed >= green:
+                    new_status = 'YELLOW'
+                elif current_status == 'YELLOW' and elapsed >= yellow:
+                    new_status = 'RED'
+                elif current_status == 'RED' and elapsed >= red:
+                    new_status = 'GREEN'
+                
+                if new_status != current_status:
+                    db.update_signal(sig['id'], {
+                        'status': new_status,
+                        'last_cycle_change': now.isoformat()
+                    })
+                    
+                    print(f"[SignalCycle] Signal {sig['id']}: {current_status} -> {new_status}")
+                    
+                    # Broadcast status change
+                    await manager.broadcast({
+                        "type": "signal_updated",
+                        "data": {"id": sig['id'], "status": new_status, "last_cycle_change": now.isoformat()}
+                    })
+                    
+                    # Trigger hardware output
+                    if hw_output:
+                        hw_output.send_signal_status(sig['id'], new_status, sig.get('esp32_url'))
+        
+        except asyncio.CancelledError:
+            print("[SignalCycle] Task cancelled")
+            break
+        except Exception as e:
+            print(f"[SignalCycle] Error: {e}")
+            await asyncio.sleep(5)
+
+
 # ==================== FastAPI App ====================
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup and shutdown events."""
-    global health_check_task, db
+    global health_check_task, db, hw_output
     
     # Initialize database based on config mode
     db_mode = db_config.get('mode', 'sqlite')
     print(f"[Server] Database mode: {db_mode}")
+    
+    # Initialize hardware output
+    hw_config = config.get('hardware', {'output_mode': 'mock'})
+    hw_output = create_hardware_output(hw_config)
+    print(f"[Server] Hardware output initialized (mode: {hw_config.get('output_mode')})")
     
     if db_mode == 'sqlite':
         init_sqlite_db()
@@ -387,6 +543,10 @@ async def lifespan(app: FastAPI):
     # Start camera health check background task
     health_check_task = asyncio.create_task(check_camera_health())
     print("[Server] Camera health check started (every 30s)")
+    
+    # Start signal cycle management task
+    asyncio.create_task(manage_signal_cycles())
+    print("[Server] Signal cycle management started")
     
     yield
     
@@ -797,6 +957,113 @@ async def update_settings(updates: SettingsUpdate):
     
     if update_data:
         db.update_settings(update_data)
+    
+    return {"status": "success"}
+
+
+# ==================== Signal Endpoints ====================
+
+@app.get("/api/signals")
+async def get_signals():
+    """Get all signals."""
+    signals = db.get_signals()
+    return [row_to_dict(sig) for sig in signals]
+
+
+@app.get("/api/signals/{signal_id}")
+async def get_signal(signal_id: str):
+    """Get a single signal by ID."""
+    signal = db.get_signal(signal_id)
+    if not signal:
+        raise HTTPException(status_code=404, detail="Signal not found")
+    return row_to_dict(signal)
+
+
+@app.post("/api/signals")
+async def create_signal(signal: SignalCreate):
+    """Add a new signal."""
+    existing = db.get_signal(signal.id)
+    if existing:
+        raise HTTPException(status_code=400, detail="Signal ID already exists")
+    
+    signal_dict = signal.model_dump()
+    signal_dict['last_cycle_change'] = datetime.now().isoformat()
+    success = db.add_signal(signal_dict)
+    
+    if not success:
+        raise HTTPException(status_code=500, detail="Failed to add signal")
+    
+    # Broadcast to WebSocket clients
+    await manager.broadcast({
+        "type": "signal_added",
+        "data": signal_dict
+    })
+    
+    return {"status": "success", "id": signal.id}
+
+
+@app.put("/api/signals/{signal_id}")
+async def update_signal(signal_id: str, updates: SignalUpdate):
+    """Update an existing signal."""
+    update_data = {k: v for k, v in updates.model_dump(exclude_unset=True).items() if v is not None}
+    
+    if not update_data:
+        return {"status": "no changes"}
+    
+    success = db.update_signal(signal_id, update_data)
+    if not success:
+        raise HTTPException(status_code=404, detail="Signal not found")
+    
+    # Broadcast update
+    await manager.broadcast({
+        "type": "signal_updated",
+        "data": {"id": signal_id, **update_data}
+    })
+    
+    return {"status": "success"}
+
+
+@app.post("/api/signals/{signal_id}/status")
+async def set_signal_status(signal_id: str, updates: Dict[str, Any]):
+    """Manually set signal status (color and mode)."""
+    # This endpoint specifically handles overrides
+    status = updates.get('status')
+    mode = updates.get('mode') # 'AUTO' or 'MANUAL'
+    
+    update_data = {}
+    if status is not None:
+        update_data['status'] = status
+    if mode is not None:
+        update_data['mode'] = mode
+        
+    if not update_data:
+        raise HTTPException(status_code=400, detail="Status or mode required")
+        
+    success = db.update_signal(signal_id, update_data)
+    if not success:
+        raise HTTPException(status_code=404, detail="Signal not found")
+        
+    # Broadcast update
+    await manager.broadcast({
+        "type": "signal_updated",
+        "data": {"id": signal_id, **update_data}
+    })
+    
+    return {"status": "success"}
+
+
+@app.delete("/api/signals/{signal_id}")
+async def delete_signal(signal_id: str):
+    """Delete a signal."""
+    success = db.delete_signal(signal_id)
+    if not success:
+        raise HTTPException(status_code=404, detail="Signal not found")
+    
+    # Broadcast deletion
+    await manager.broadcast({
+        "type": "signal_deleted",
+        "data": {"id": signal_id}
+    })
     
     return {"status": "success"}
 

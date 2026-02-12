@@ -49,3 +49,28 @@ export interface TrafficStat {
   vehicles: number;
   avgSpeed: number;
 }
+
+export enum SignalStatus {
+  GREEN = 'GREEN',
+  YELLOW = 'YELLOW',
+  RED = 'RED'
+}
+
+export enum SignalMode {
+  AUTO = 'AUTO',
+  MANUAL = 'MANUAL'
+}
+
+export interface Signal {
+  id: string;
+  name: string;
+  location: string;
+  coordinates: Coordinates;
+  status: SignalStatus;
+  mode: SignalMode;
+  esp32Url?: string;
+  greenDuration: number;
+  yellowDuration: number;
+  redDuration: number;
+  lastCycleChange?: string;
+}

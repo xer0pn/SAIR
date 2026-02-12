@@ -31,11 +31,13 @@ class HardwareOutput(ABC):
         pass
 
     @abstractmethod
-    def send_lane_status(self, lane_statuses: Dict[int, str]) -> bool:
-        """Send status for all lanes.
+    def send_signal_status(self, signal_id: str, status: str, esp32_url: Optional[str] = None) -> bool:
+        """Send specific status to a traffic signal.
 
         Args:
-            lane_statuses: Dict mapping lane number to status ("normal" or "blocked")
+            signal_id: ID of the signal
+            status: Color status ("RED", "YELLOW", "GREEN")
+            esp32_url: Specific URL for the signal's ESP32 (if different from default)
 
         Returns:
             True if successfully sent, False otherwise
@@ -78,6 +80,12 @@ class MockOutput(HardwareOutput):
                 indicator = "RED - BLOCKED" if status == "blocked" else "GREEN - OPEN"
                 print(f"  Lane {lane}: {indicator}")
             print()
+        return True
+
+    def send_signal_status(self, signal_id: str, status: str, esp32_url: Optional[str] = None) -> bool:
+        if self.verbose:
+            url_info = f" at {esp32_url}" if esp32_url else ""
+            print(f"[MOCK ESP32] SIGNAL {signal_id}: {status}{url_info}")
         return True
 
 
@@ -129,6 +137,39 @@ class ESP32Output(HardwareOutput):
             'timestamp': datetime.now().isoformat()
         }
         return self._send_request('lanes', data)
+
+    def send_signal_status(self, signal_id: str, status: str, esp32_url: Optional[str] = None) -> bool:
+        """Send status update to a specific signal controller.
+
+        Args:
+            signal_id: Signal ID
+            status: "RED", "YELLOW", or "GREEN"
+            esp32_url: Optional specific controller URL
+        """
+        # If signal has its own URL, use it, otherwise use the base URL for this instance
+        endpoint = "status"
+        url = f"{esp32_url}/{endpoint}" if esp32_url else f"{self.base_url}/{endpoint}"
+        
+        data = {
+            'signal_id': signal_id,
+            'status': status,
+            'mode': 'MANUAL', # Signals are treated as individual overrides when sent this way
+            'timestamp': datetime.now().isoformat()
+        }
+        
+        try:
+            json_data = json.dumps(data).encode('utf-8')
+            req = urllib.request.Request(
+                url,
+                data=json_data,
+                headers={'Content-Type': 'application/json'},
+                method='POST'
+            )
+            with urllib.request.urlopen(req, timeout=self.timeout) as response:
+                return response.status == 200
+        except Exception as e:
+            print(f"[ESP32Output] Error sending signal {signal_id} status to {url}: {e}")
+            return False
 
 
 def create_hardware_output(config: dict) -> HardwareOutput:

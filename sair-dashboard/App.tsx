@@ -9,11 +9,13 @@ import { IncidentLog } from './pages/IncidentLog';
 import { TrafficMap } from './pages/TrafficMap';
 import { Analytics } from './pages/Analytics';
 import { Settings } from './pages/Settings';
+import { SignalDetails } from './pages/SignalDetails';
 import { Login } from './pages/Login';
 import { ToastContainer } from 'react-toastify';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { CameraProvider } from './context/CameraContext';
 import { IncidentProvider } from './context/IncidentContext';
+import { SignalProvider } from './context/SignalContext';
 
 // Protected Route Wrapper
 const ProtectedRoute: React.FC<{ children: React.ReactElement }> = ({ children }) => {
@@ -35,9 +37,10 @@ const AppRoutes: React.FC = () => {
       }>
         <Route index element={<Dashboard />} />
         <Route path="surveillance" element={<LiveSurveillance />} />
-        <Route path="cameras/:id" element={<CameraDetails />} /> 
+        <Route path="cameras/:id" element={<CameraDetails />} />
         <Route path="incidents" element={<IncidentLog />} />
         <Route path="map" element={<TrafficMap />} />
+        <Route path="signals/:id" element={<SignalDetails />} />
         <Route path="analytics" element={<Analytics />} />
         <Route path="settings" element={<Settings />} />
         <Route path="*" element={<Navigate to="/" replace />} />
@@ -51,10 +54,12 @@ const App: React.FC = () => {
     <AuthProvider>
       <IncidentProvider>
         <CameraProvider>
-          <Router>
-            <AppRoutes />
-          </Router>
-          <ToastContainer limit={3} />
+          <SignalProvider>
+            <Router>
+              <AppRoutes />
+            </Router>
+            <ToastContainer limit={3} />
+          </SignalProvider>
         </CameraProvider>
       </IncidentProvider>
     </AuthProvider>

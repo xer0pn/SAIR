@@ -6,7 +6,10 @@ import { useNavigate } from 'react-router-dom';
 import L from 'leaflet';
 import { Video, MapPin, Plus } from 'lucide-react';
 import { useCameras } from '../context/CameraContext';
+import { useSignals } from '../context/SignalContext';
 import { AddCameraModal } from '../components/AddCameraModal';
+import { AddSignalModal } from '../components/AddSignalModal';
+import { TrafficCone, Zap } from 'lucide-react';
 
 // Coordinates for Riyadh Center
 const RIYADH_CENTER = [24.7136, 46.6753];
@@ -36,10 +39,39 @@ const createCustomIcon = (status: CameraStatus) => {
   });
 };
 
+// Signal Marker Icon Generator
+const createSignalIcon = (status: string) => {
+  let colorClass = '';
+  switch (status) {
+    case 'GREEN': colorClass = 'text-green-500 border-green-500 bg-green-900/20'; break;
+    case 'YELLOW': colorClass = 'text-yellow-500 border-yellow-500 bg-yellow-900/20'; break;
+    case 'RED': colorClass = 'text-red-500 border-red-500 bg-red-900/20'; break;
+    default: colorClass = 'text-slate-400 border-slate-400';
+  }
+
+  return L.divIcon({
+    className: 'custom-marker',
+    html: `
+      <div class="w-8 h-8 rounded-full border-2 flex items-center justify-center shadow-lg ${colorClass} backdrop-blur-sm transition-transform hover:scale-125">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><circle cx="12" cy="7" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="17" r="2"/></svg>
+      </div>
+      <span class="absolute top-0 right-0 -mt-1 -mr-1 flex h-3 w-3">
+        <span class="animate-ping absolute inline-flex h-full w-full rounded-full ${status === 'GREEN' ? 'bg-green-400' : status === 'YELLOW' ? 'bg-yellow-400' : 'bg-red-400'} opacity-75"></span>
+        <span class="relative inline-flex rounded-full h-3 w-3 ${status === 'GREEN' ? 'bg-green-400' : status === 'YELLOW' ? 'bg-yellow-400' : 'bg-red-400'}"></span>
+      </span>
+    `,
+    iconSize: [32, 32],
+    iconAnchor: [16, 16],
+    popupAnchor: [0, -20]
+  });
+};
+
 export const TrafficMap: React.FC = () => {
   const navigate = useNavigate();
   const { cameras, addCamera } = useCameras();
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const { signals, addSignal } = useSignals();
+  const [isCameraModalOpen, setIsCameraModalOpen] = useState(false);
+  const [isSignalModalOpen, setIsSignalModalOpen] = useState(false);
 
   return (
     <div className="flex flex-col h-full space-y-6">
@@ -50,13 +82,23 @@ export const TrafficMap: React.FC = () => {
           <p className="text-slate-400 text-sm">Real-time geospatial monitoring of Riyadh Zone</p>
         </div>
 
-        <button
-          onClick={() => setIsModalOpen(true)}
-          className="flex items-center px-6 py-3 bg-yellow-400 hover:bg-yellow-300 text-black font-bold rounded-xl transition-all shadow-[0_0_20px_rgba(250,204,21,0.3)] hover:shadow-[0_0_30px_rgba(250,204,21,0.5)] transform hover:-translate-y-0.5"
-        >
-          <Plus className="w-5 h-5 mr-2" />
-          Add Camera
-        </button>
+        <div className="flex space-x-3">
+          <button
+            onClick={() => setIsCameraModalOpen(true)}
+            className="flex items-center px-6 py-3 bg-white/5 hover:bg-white/10 text-white font-bold rounded-xl border border-white/10 transition-all transform hover:-translate-y-0.5"
+          >
+            <Video className="w-5 h-5 mr-2" />
+            Add Camera
+          </button>
+
+          <button
+            onClick={() => setIsSignalModalOpen(true)}
+            className="flex items-center px-6 py-3 bg-yellow-400 hover:bg-yellow-300 text-black font-bold rounded-xl transition-all shadow-[0_0_20px_rgba(250,204,21,0.3)] hover:shadow-[0_0_30px_rgba(250,204,21,0.5)] transform hover:-translate-y-0.5"
+          >
+            <TrafficCone className="w-5 h-5 mr-2" />
+            Add Signal
+          </button>
+        </div>
       </div>
 
       {/* Map Container */}
@@ -117,33 +159,101 @@ export const TrafficMap: React.FC = () => {
               </Popup>
             </Marker>
           ))}
+
+          {signals.map((sig) => (
+            <Marker
+              key={sig.id}
+              position={[sig.coordinates.lat, sig.coordinates.lng]}
+              icon={createSignalIcon(sig.status)}
+            >
+              <Popup className="glass-popup">
+                <div className="min-w-[200px]">
+                  <div className="flex items-center space-x-2 mb-1">
+                    <TrafficCone className="w-4 h-4 text-yellow-400" />
+                    <h3 className="text-sm font-bold text-white uppercase tracking-wider">{sig.name}</h3>
+                  </div>
+                  <p className="text-xs text-slate-400 flex items-center mb-3">
+                    <MapPin className="w-3 h-3 mr-1" /> {sig.location}
+                  </p>
+
+                  <div className="grid grid-cols-2 gap-2 mb-4">
+                    <div className="bg-black/40 rounded-lg p-2 border border-white/5">
+                      <p className="text-[8px] text-slate-500 uppercase font-bold mb-1">Status</p>
+                      <div className="flex items-center">
+                        <div className={`w-2 h-2 rounded-full mr-1.5 ${sig.status === 'GREEN' ? 'bg-green-500' : sig.status === 'YELLOW' ? 'bg-yellow-500' : 'bg-red-500'}`}></div>
+                        <span className={`text-[10px] font-bold ${sig.status === 'GREEN' ? 'text-green-400' : sig.status === 'YELLOW' ? 'text-yellow-400' : 'text-red-400'}`}>{sig.status}</span>
+                      </div>
+                    </div>
+                    <div className="bg-black/40 rounded-lg p-2 border border-white/5">
+                      <p className="text-[8px] text-slate-500 uppercase font-bold mb-1">Mode</p>
+                      <div className="flex items-center">
+                        <Zap className={`w-2 h-2 mr-1.5 ${sig.mode === 'AUTO' ? 'text-yellow-400' : 'text-slate-400'}`} />
+                        <span className="text-[10px] font-bold text-white">{sig.mode}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={() => navigate(`/signals/${sig.id}`)}
+                    className="w-full text-[10px] font-bold bg-yellow-400 hover:bg-yellow-300 text-black py-2 rounded-lg transition-colors shadow-lg"
+                  >
+                    Manage Signal & Logic
+                  </button>
+                </div>
+              </Popup>
+            </Marker>
+          ))}
         </MapContainer>
 
         {/* Map Overlay Controls */}
-        <div className="absolute top-4 right-4 z-[400] bg-black/80 backdrop-blur-md p-4 rounded-xl border border-white/10 shadow-xl">
-          <h4 className="text-xs font-bold text-white mb-3 uppercase tracking-wider">Map Legend</h4>
-          <div className="space-y-2">
-            <div className="flex items-center text-xs text-slate-300">
-              <div className="w-3 h-3 rounded-full bg-yellow-400 border border-black mr-2 shadow-[0_0_5px_rgba(250,204,21,0.5)]"></div>
+        <div className="absolute top-4 right-4 z-[400] bg-black/80 backdrop-blur-md p-4 rounded-xl border border-white/10 shadow-xl w-48">
+          <h4 className="text-xs font-bold text-white mb-3 uppercase tracking-wider border-b border-white/10 pb-2">Cameras</h4>
+          <div className="space-y-2 mb-4">
+            <div className="flex items-center text-[10px] text-slate-300">
+              <div className="w-2.5 h-2.5 rounded-full bg-yellow-400 border border-black mr-2 shadow-[0_0_5px_rgba(250,204,21,0.5)]"></div>
               Active Camera
             </div>
-            <div className="flex items-center text-xs text-slate-300">
-              <div className="w-3 h-3 rounded-full bg-red-500 border border-black mr-2"></div>
+            <div className="flex items-center text-[10px] text-slate-300">
+              <div className="w-2.5 h-2.5 rounded-full bg-red-500 border border-black mr-2"></div>
               Offline / Error
             </div>
-            <div className="flex items-center text-xs text-slate-300">
-              <div className="w-3 h-3 rounded-full bg-orange-400 border border-black mr-2"></div>
+            <div className="flex items-center text-[10px] text-slate-300">
+              <div className="w-2.5 h-2.5 rounded-full bg-orange-400 border border-black mr-2"></div>
               Maintenance
+            </div>
+          </div>
+
+          <h4 className="text-xs font-bold text-white mb-3 uppercase tracking-wider border-b border-white/10 pb-2">Traffic Signals</h4>
+          <div className="space-y-2">
+            <div className="flex items-center text-[10px] text-slate-300">
+              <div className="w-2.5 h-2.5 rounded-full bg-green-500 border border-black mr-2 shadow-[0_0_5px_rgba(34,197,94,0.5)]"></div>
+              Signal Green
+            </div>
+            <div className="flex items-center text-[10px] text-slate-300">
+              <div className="w-2.5 h-2.5 rounded-full bg-yellow-500 border border-black mr-2 shadow-[0_0_5px_rgba(234,179,8,0.5)]"></div>
+              Signal Yellow
+            </div>
+            <div className="flex items-center text-[10px] text-slate-300">
+              <div className="w-2.5 h-2.5 rounded-full bg-red-500 border border-black mr-2 shadow-[0_0_5px_rgba(239,68,68,0.5)]"></div>
+              Signal Red
             </div>
           </div>
         </div>
       </div>
 
       {/* Modal moved outside map container (controlled via state) */}
-      {isModalOpen && (
+      {/* Modals */}
+      {isCameraModalOpen && (
         <AddCameraModal
-          onClose={() => setIsModalOpen(false)}
+          onClose={() => setIsCameraModalOpen(false)}
           onSave={addCamera}
+        />
+      )}
+
+      {isSignalModalOpen && (
+        <AddSignalModal
+          onClose={() => setIsSignalModalOpen(false)}
+          onSave={addSignal}
         />
       )}
     </div>

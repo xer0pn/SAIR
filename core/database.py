@@ -75,6 +75,33 @@ class Database(ABC):
         """Get all currently active (unresolved) incidents."""
         pass
 
+    # ==================== Signal Methods ====================
+
+    @abstractmethod
+    def get_signals(self) -> List[Dict[str, Any]]:
+        """Get all traffic signals."""
+        pass
+
+    @abstractmethod
+    def get_signal(self, signal_id: str) -> Optional[Dict[str, Any]]:
+        """Get a single signal by ID."""
+        pass
+
+    @abstractmethod
+    def add_signal(self, signal: Dict[str, Any]) -> bool:
+        """Add a new traffic signal."""
+        pass
+
+    @abstractmethod
+    def update_signal(self, signal_id: str, updates: Dict[str, Any]) -> bool:
+        """Update an existing traffic signal."""
+        pass
+
+    @abstractmethod
+    def delete_signal(self, signal_id: str) -> bool:
+        """Delete a traffic signal."""
+        pass
+
 
 class SQLiteDatabase(Database):
     """SQLite database for local development and testing."""
@@ -155,19 +182,40 @@ class SQLiteDatabase(Database):
             ON traffic_stats(timestamp DESC)
         ''')
 
+        # Signals table
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS signals (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                location TEXT NOT NULL,
+                latitude REAL NOT NULL,
+                longitude REAL NOT NULL,
+                status TEXT DEFAULT 'GREEN',
+                mode TEXT DEFAULT 'AUTO',
+                esp32_url TEXT,
+                green_duration INTEGER DEFAULT 30,
+                yellow_duration INTEGER DEFAULT 5,
+                red_duration INTEGER DEFAULT 30,
+                last_cycle_change TEXT,
+                schedule TEXT DEFAULT '[]',
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+        ''')
+
         conn.commit()
         conn.close()
 
     def _row_to_dict(self, row: tuple, cursor: sqlite3.Cursor) -> Dict[str, Any]:
         """Convert a database row to dictionary."""
-        columns = [description[0] for description in cursor.description]
         result = dict(zip(columns, row))
-        # Parse metadata JSON if present
-        if result.get('metadata'):
-            try:
-                result['metadata'] = json.loads(result['metadata'])
-            except json.JSONDecodeError:
-                pass
+        # Parse JSON fields
+        for json_field in ['metadata', 'schedule']:
+            if result.get(json_field):
+                try:
+                    result[json_field] = json.loads(result[json_field])
+                except json.JSONDecodeError:
+                    pass
         return result
 
     def log_incident(self, incident: Dict[str, Any]) -> Optional[int]:
@@ -456,6 +504,106 @@ class SQLiteDatabase(Database):
             print(f"[SQLiteDB] Error getting traffic stats: {e}")
             return []
 
+    # ==================== Signal Methods ====================
+
+    def get_signals(self) -> List[Dict[str, Any]]:
+        """Get all traffic signals."""
+        try:
+            conn = sqlite3.connect(self.db_path)
+            cursor = conn.cursor()
+            cursor.execute('SELECT * FROM signals ORDER BY name')
+            rows = cursor.fetchall()
+            signals = [self._row_to_dict(row, cursor) for row in rows]
+            conn.close()
+            return signals
+        except Exception as e:
+            print(f"[SQLiteDB] Error getting signals: {e}")
+            return []
+
+    def get_signal(self, signal_id: str) -> Optional[Dict[str, Any]]:
+        """Get a single signal by ID."""
+        try:
+            conn = sqlite3.connect(self.db_path)
+            cursor = conn.cursor()
+            cursor.execute('SELECT * FROM signals WHERE id = ?', (signal_id,))
+            row = cursor.fetchone()
+            conn.close()
+            return self._row_to_dict(row, cursor) if row else None
+        except Exception as e:
+            print(f"[SQLiteDB] Error getting signal: {e}")
+            return None
+
+    def add_signal(self, signal: Dict[str, Any]) -> bool:
+        """Add a new traffic signal."""
+        try:
+            conn = sqlite3.connect(self.db_path)
+            cursor = conn.cursor()
+            cursor.execute('''
+                INSERT INTO signals (
+                    id, name, location, latitude, longitude, status, mode, 
+                    esp32_url, green_duration, yellow_duration, red_duration, 
+                    last_cycle_change, schedule
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ''', (
+                signal.get('id'),
+                signal.get('name'),
+                signal.get('location'),
+                signal.get('latitude'),
+                signal.get('longitude'),
+                signal.get('status', 'GREEN'),
+                signal.get('mode', 'AUTO'),
+                signal.get('esp32_url', ''),
+                signal.get('green_duration', 30),
+                signal.get('yellow_duration', 5),
+                signal.get('red_duration', 30),
+                signal.get('last_cycle_change', datetime.now().isoformat()),
+                json.dumps(signal.get('schedule', []))
+            ))
+            conn.commit()
+            conn.close()
+            return True
+        except Exception as e:
+            print(f"[SQLiteDB] Error adding signal: {e}")
+            return False
+
+    def update_signal(self, signal_id: str, updates: Dict[str, Any]) -> bool:
+        """Update an existing traffic signal."""
+        try:
+            conn = sqlite3.connect(self.db_path)
+            cursor = conn.cursor()
+            updates['updated_at'] = datetime.now().isoformat()
+            set_clauses = []
+            values = []
+            for key, value in updates.items():
+                if key == 'schedule' and isinstance(value, (list, dict)):
+                    value = json.dumps(value)
+                set_clauses.append(f"{key} = ?")
+                values.append(value)
+            values.append(signal_id)
+            query = f"UPDATE signals SET {', '.join(set_clauses)} WHERE id = ?"
+            cursor.execute(query, values)
+            conn.commit()
+            success = cursor.rowcount > 0
+            conn.close()
+            return success
+        except Exception as e:
+            print(f"[SQLiteDB] Error updating signal: {e}")
+            return False
+
+    def delete_signal(self, signal_id: str) -> bool:
+        """Delete a traffic signal."""
+        try:
+            conn = sqlite3.connect(self.db_path)
+            cursor = conn.cursor()
+            cursor.execute('DELETE FROM signals WHERE id = ?', (signal_id,))
+            conn.commit()
+            success = cursor.rowcount > 0
+            conn.close()
+            return success
+        except Exception as e:
+            print(f"[SQLiteDB] Error deleting signal: {e}")
+            return False
+
 
 class SupabaseDatabase(Database):
     """Supabase cloud database for production deployment.
@@ -706,6 +854,65 @@ class SupabaseDatabase(Database):
         except Exception as e:
             print(f"[SupabaseDB] Error getting traffic stats: {e}")
             return []
+
+    # ==================== Signal Methods ====================
+
+    def get_signals(self) -> List[Dict[str, Any]]:
+        """Get all traffic signals."""
+        try:
+            response = self.client.table("signals").select("*").order('name').execute()
+            return response.data if response.data else []
+        except Exception as e:
+            print(f"[SupabaseDB] Error getting signals: {e}")
+            return []
+
+    def get_signal(self, signal_id: str) -> Optional[Dict[str, Any]]:
+        """Get a single signal by ID."""
+        try:
+            response = self.client.table("signals").select("*").eq('id', signal_id).execute()
+            if response.data and len(response.data) > 0:
+                return response.data[0]
+            return None
+        except Exception as e:
+            print(f"[SupabaseDB] Error getting signal: {e}")
+            return None
+
+    def add_signal(self, signal: Dict[str, Any]) -> bool:
+        """Add a new traffic signal."""
+        try:
+            # Handle schedule JSON
+            if 'schedule' in signal and isinstance(signal['schedule'], (list, dict)):
+                # Supabase handles JSON directly, but we ensure it's clean
+                pass
+            
+            response = self.client.table("signals").insert(signal).execute()
+            return response.data is not None and len(response.data) > 0
+        except Exception as e:
+            print(f"[SupabaseDB] Error adding signal: {e}")
+            return False
+
+    def update_signal(self, signal_id: str, updates: Dict[str, Any]) -> bool:
+        """Update an existing traffic signal."""
+        try:
+            # Handle schedule JSON if present in updates
+            if 'schedule' in updates and isinstance(updates['schedule'], (list, dict)):
+                pass
+                
+            updates['updated_at'] = datetime.now().isoformat()
+            response = self.client.table("signals").update(updates).eq('id', signal_id).execute()
+            return response.data is not None and len(response.data) > 0
+        except Exception as e:
+            print(f"[SupabaseDB] Error updating signal: {e}")
+            return False
+
+    def delete_signal(self, signal_id: str) -> bool:
+        """Delete a traffic signal."""
+        try:
+            response = self.client.table("signals").delete().eq('id', signal_id).execute()
+            return response.data is not None and len(response.data) > 0
+        except Exception as e:
+            print(f"[SupabaseDB] Error deleting signal: {e}")
+            return False
 
 
 def create_database(config: dict) -> Database:

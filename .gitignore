@@ -4,7 +4,10 @@
 doc/
 
 # Large files & Databases
-*.mp4
+tests/test_videos/cars2.mp4
+tests/test_videos/cars2_detected.mp4
+tests/test_videos/cars3.mp4
+tests/test_videos/cars3_detected.mp4
 *.pt
 *.pth
 *.onnx
