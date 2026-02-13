@@ -6,18 +6,22 @@ import { StatCard } from '../components/StatCard';
 import { useNavigate } from 'react-router-dom';
 import { useCameras } from '../context/CameraContext';
 import { useIncidents } from '../context/IncidentContext';
+import { useSignals } from '../context/SignalContext';
 import { getHourlyTraffic, getAnalytics, TrafficData } from '../services/api';
+import { TrafficCone } from 'lucide-react';
 
 export const Dashboard: React.FC = () => {
   const navigate = useNavigate();
   const { cameras } = useCameras();
   const { incidents, activeIncidentsCount } = useIncidents();
+  const { signals } = useSignals();
 
   const [trafficData, setTrafficData] = useState<TrafficData[]>([]);
   const [vehicleCount, setVehicleCount] = useState<number | string>('—');
   const [systemHealth, setSystemHealth] = useState<string>('—');
 
   const onlineCameras = cameras.filter(c => c.status === 'Online').length;
+  const operationalSignals = signals.length; // Assume all listed are operational for now, or filter by status if needed
   // Get recent 5 incidents
   const recentIncidents = [...incidents].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()).slice(0, 5);
 
@@ -59,30 +63,30 @@ export const Dashboard: React.FC = () => {
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
       {/* Stats Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-6">
         <StatCard
           label="Active Incidents"
           value={activeIncidentsCount}
-          trend="Live"
-          trendUp={activeIncidentsCount < 3}
           icon={AlertTriangle}
           color="text-red-500"
         />
         <StatCard
           label="Active Cameras"
           value={`${onlineCameras}/${cameras.length}`}
-          trend="Stable"
-          trendUp={true}
           icon={Video}
           color="text-yellow-400"
         />
         <StatCard
           label="Vehicles Detected"
           value={vehicleCount}
-          trend="Today"
-          trendUp={true}
           icon={Car}
           color="text-slate-200"
+        />
+        <StatCard
+          label="Signals Operational"
+          value={operationalSignals}
+          icon={TrafficCone}
+          color="text-yellow-500"
         />
         <StatCard
           label="System Health"
@@ -118,7 +122,21 @@ export const Dashboard: React.FC = () => {
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.03)" vertical={false} />
-                <XAxis dataKey="time" stroke="#64748b" fontSize={11} tickLine={false} axisLine={false} dy={10} />
+                <XAxis
+                  dataKey="time"
+                  stroke="#64748b"
+                  fontSize={11}
+                  tickLine={false}
+                  axisLine={false}
+                  dy={10}
+                  tickFormatter={(time) => {
+                    try {
+                      return new Date(time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                    } catch (e) {
+                      return time;
+                    }
+                  }}
+                />
                 <YAxis stroke="#64748b" fontSize={11} tickLine={false} axisLine={false} dx={-10} />
                 <Tooltip
                   contentStyle={{
@@ -130,6 +148,13 @@ export const Dashboard: React.FC = () => {
                   }}
                   itemStyle={{ color: '#facc15', fontWeight: 'bold' }}
                   cursor={{ stroke: 'rgba(250, 204, 21, 0.3)', strokeWidth: 1, strokeDasharray: '5 5' }}
+                  labelFormatter={(label) => {
+                    try {
+                      return new Date(label).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+                    } catch (e) {
+                      return label;
+                    }
+                  }}
                 />
                 <Area type="monotone" dataKey="vehicles" stroke="#facc15" strokeWidth={3} fillOpacity={1} fill="url(#colorVehicles)" />
               </AreaChart>

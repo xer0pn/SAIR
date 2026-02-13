@@ -90,10 +90,6 @@ export const Analytics: React.FC = () => {
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
-      <div>
-        <h2 className="text-2xl font-bold text-white tracking-wide">System Analytics</h2>
-        <p className="text-slate-400 text-sm">Data analysis and performance reports for Riyadh Zone</p>
-      </div>
 
       {/* KPI Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -141,11 +137,19 @@ export const Analytics: React.FC = () => {
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={incidentTypesData}>
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={false} />
-                  <XAxis dataKey="name" stroke="#64748b" fontSize={10} axisLine={false} tickLine={false} dy={10} />
+                  <XAxis
+                    dataKey="name"
+                    stroke="#64748b"
+                    fontSize={10}
+                    axisLine={false}
+                    tickLine={false}
+                    dy={10}
+                  />
                   <YAxis stroke="#64748b" fontSize={10} axisLine={false} tickLine={false} />
                   <Tooltip
                     cursor={{ fill: 'rgba(255,255,255,0.05)' }}
                     contentStyle={{ backgroundColor: '#111', border: '1px solid #333', borderRadius: '8px', color: '#fff' }}
+                    itemStyle={{ color: '#fff' }}
                   />
                   <Bar dataKey="count" fill="#facc15" radius={[4, 4, 0, 0]} barSize={40} />
                 </BarChart>
@@ -180,6 +184,7 @@ export const Analytics: React.FC = () => {
                   </Pie>
                   <Tooltip
                     contentStyle={{ backgroundColor: '#111', border: '1px solid #333', borderRadius: '8px', color: '#fff' }}
+                    itemStyle={{ color: '#fff' }}
                   />
                 </PieChart>
               </ResponsiveContainer>
@@ -189,7 +194,7 @@ export const Analytics: React.FC = () => {
           </div>
           <div className="flex justify-center gap-4 mt-2">
             {severityData.map((entry) => (
-              <div key={entry.name} className="flex items-center text-xs text-slate-400">
+              <div key={entry.name} className="flex items-center text-xs text-slate-300">
                 <div className="w-2 h-2 rounded-full mr-2" style={{ backgroundColor: entry.color }}></div>
                 {entry.name} ({entry.value})
               </div>
@@ -210,11 +215,32 @@ export const Analytics: React.FC = () => {
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={false} />
-                <XAxis dataKey="time" stroke="#64748b" fontSize={11} axisLine={false} tickLine={false} dy={10} />
+                <XAxis
+                  dataKey="time"
+                  stroke="#64748b"
+                  fontSize={11}
+                  axisLine={false}
+                  tickLine={false}
+                  dy={10}
+                  tickFormatter={(time) => {
+                    try {
+                      return new Date(time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                    } catch (e) {
+                      return time;
+                    }
+                  }}
+                />
                 <YAxis stroke="#64748b" fontSize={11} axisLine={false} tickLine={false} />
                 <Tooltip
                   contentStyle={{ backgroundColor: '#111', border: '1px solid #333', borderRadius: '8px', color: '#fff' }}
                   itemStyle={{ color: '#facc15' }}
+                  labelFormatter={(label) => {
+                    try {
+                      return new Date(label).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+                    } catch (e) {
+                      return label;
+                    }
+                  }}
                 />
                 <Area type="monotone" dataKey="vehicles" stroke="#facc15" strokeWidth={3} fill="url(#colorVolume)" />
               </AreaChart>

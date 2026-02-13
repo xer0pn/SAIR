@@ -56,11 +56,7 @@ export const IncidentLog: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-white tracking-wide">Incident Log</h2>
-          <p className="text-slate-400 text-sm">Real-time alerts and history from AI detection system</p>
-        </div>
+      <div className="flex flex-col sm:flex-row justify-end items-center gap-4">
         <div className="flex items-center gap-4 flex-wrap">
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
@@ -140,10 +136,6 @@ export const IncidentLog: React.FC = () => {
                   </td>
                   <td className="px-6 py-4">
                     <div className="flex items-center">
-                      <div className="w-12 h-9 rounded-lg bg-black/40 mr-3 overflow-hidden border border-white/10 flex-shrink-0 relative">
-                        <img src={incident.thumbnailUrl} alt="Thumb" className="w-full h-full object-cover opacity-80 group-hover:opacity-100 transition-opacity" />
-                        <div className="absolute inset-0 bg-yellow-400/10 opacity-0 group-hover:opacity-100 transition-opacity"></div>
-                      </div>
                       <div>
                         <p className="text-sm font-bold text-slate-100">{incident.type}</p>
                         <p className="text-[10px] text-slate-500 font-mono">ID: {incident.id}</p>

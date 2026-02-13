@@ -1,6 +1,6 @@
 
 import React, { useState } from 'react';
-import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Popup, useMap, useMapEvents } from 'react-leaflet';
 import { CameraStatus } from '../types';
 import { useNavigate } from 'react-router-dom';
 import L from 'leaflet';
@@ -9,7 +9,7 @@ import { useCameras } from '../context/CameraContext';
 import { useSignals } from '../context/SignalContext';
 import { AddCameraModal } from '../components/AddCameraModal';
 import { AddSignalModal } from '../components/AddSignalModal';
-import { TrafficCone, Zap } from 'lucide-react';
+import { TrafficCone, Zap, MousePointer2 } from 'lucide-react';
 
 // Coordinates for Riyadh Center
 const RIYADH_CENTER = [24.7136, 46.6753];
@@ -72,15 +72,24 @@ export const TrafficMap: React.FC = () => {
   const { signals, addSignal } = useSignals();
   const [isCameraModalOpen, setIsCameraModalOpen] = useState(false);
   const [isSignalModalOpen, setIsSignalModalOpen] = useState(false);
+  const [mouseCoords, setMouseCoords] = useState<{ lat: number, lng: number } | null>(null);
+
+  const MapEvents = () => {
+    useMapEvents({
+      mousemove: (e) => {
+        setMouseCoords(e.latlng);
+      },
+      mouseout: () => {
+        setMouseCoords(null);
+      }
+    });
+    return null;
+  };
 
   return (
     <div className="flex flex-col h-full space-y-6">
       {/* Header Section with Button */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-white tracking-wide">Traffic Map</h2>
-          <p className="text-slate-400 text-sm">Real-time geospatial monitoring of Riyadh Zone</p>
-        </div>
+      <div className="flex flex-col sm:flex-row justify-end items-center gap-4">
 
         <div className="flex space-x-3">
           <button
@@ -110,6 +119,7 @@ export const TrafficMap: React.FC = () => {
           className="h-full w-full bg-[#050505]"
           zoomControl={false}
         >
+          <MapEvents />
           {/* Dark Matter Tiles for Glossy Black Look */}
           <TileLayer
             attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
@@ -238,6 +248,32 @@ export const TrafficMap: React.FC = () => {
               Signal Red
             </div>
           </div>
+        </div>
+
+        {/* Real-time Coordinate Overlay */}
+        <div className="absolute bottom-4 left-4 z-[401]">
+          {mouseCoords ? (
+            <div className="bg-black/80 backdrop-blur-md border border-white/10 px-4 py-2.5 rounded-xl shadow-2xl flex items-center space-x-3 transition-all animate-in fade-in slide-in-from-bottom-2">
+              <div className="bg-yellow-400/20 p-2 rounded-lg">
+                <MousePointer2 className="w-4 h-4 text-yellow-400" />
+              </div>
+              <div className="flex space-x-5">
+                <div className="flex flex-col">
+                  <span className="text-[9px] text-slate-500 uppercase font-bold tracking-wider leading-none mb-1">Latitude</span>
+                  <span className="text-xs text-white font-mono font-bold">{mouseCoords.lat.toFixed(6)}</span>
+                </div>
+                <div className="w-px h-8 bg-white/10" />
+                <div className="flex flex-col">
+                  <span className="text-[9px] text-slate-500 uppercase font-bold tracking-wider leading-none mb-1">Longitude</span>
+                  <span className="text-xs text-white font-mono font-bold">{mouseCoords.lng.toFixed(6)}</span>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="bg-black/40 backdrop-blur-md border border-white/10 px-3 py-1.5 rounded-lg text-[10px] text-slate-400 font-medium">
+              Hover over map to view coordinates
+            </div>
+          )}
         </div>
       </div>
 

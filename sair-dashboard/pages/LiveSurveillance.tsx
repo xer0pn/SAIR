@@ -39,11 +39,7 @@ export const LiveSurveillance: React.FC = () => {
 
   return (
     <div className="h-full flex flex-col space-y-6">
-      <div className="flex justify-between items-end">
-        <div className="flex flex-col space-y-2">
-          <h2 className="text-2xl font-bold text-white tracking-wide">Live Surveillance</h2>
-          <p className="text-slate-400 text-sm">Real-time feeds from {cameras.length} active units</p>
-        </div>
+      <div className="flex justify-end">
         <button
           onClick={() => setShowAddModal(true)}
           className="flex items-center gap-2 bg-yellow-400 hover:bg-yellow-300 text-black px-6 py-3 rounded-xl font-bold transition-all shadow-lg shadow-yellow-400/20 group"

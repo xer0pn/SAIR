@@ -13,7 +13,7 @@ export const Login: React.FC = () => {
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
-    
+
     // Simulate API delay
     setTimeout(() => {
       login(email);
@@ -32,8 +32,8 @@ export const Login: React.FC = () => {
 
       <div className="w-full max-w-md bg-[#0a0a0a] border border-white/10 p-10 rounded-3xl shadow-2xl relative z-10 backdrop-blur-3xl">
         <div className="text-center mb-10">
-          <div className="w-16 h-16 bg-yellow-400 rounded-2xl flex items-center justify-center mx-auto mb-6 shadow-[0_0_30px_rgba(250,204,21,0.3)]">
-            <span className="font-black text-black text-3xl">S</span>
+          <div className="w-20 h-20 bg-black border border-white/10 rounded-2xl flex items-center justify-center mx-auto mb-6 shadow-[0_0_30px_rgba(250,204,21,0.1)] group">
+            <img src="/logo.png" alt="SAIR Logo" className="w-12 h-12 object-contain brightness-110 group-hover:scale-110 transition-transform duration-500" />
           </div>
           <h1 className="text-3xl font-bold text-white tracking-tight">SAIR System</h1>
           <p className="text-slate-500 text-sm mt-2 font-medium">Access Control • Restricted Area</p>
@@ -44,7 +44,7 @@ export const Login: React.FC = () => {
             <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Officer ID</label>
             <div className="relative group">
               <User className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-500 group-focus-within:text-yellow-400 transition-colors" />
-              <input 
+              <input
                 type="text"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -58,7 +58,7 @@ export const Login: React.FC = () => {
             <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Passcode</label>
             <div className="relative group">
               <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-500 group-focus-within:text-yellow-400 transition-colors" />
-              <input 
+              <input
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -68,8 +68,8 @@ export const Login: React.FC = () => {
             </div>
           </div>
 
-          <button 
-            type="submit" 
+          <button
+            type="submit"
             disabled={isLoading}
             className="w-full bg-yellow-400 hover:bg-yellow-300 text-black font-bold py-4 rounded-xl transition-all transform active:scale-[0.98] flex items-center justify-center shadow-[0_0_20px_rgba(250,204,21,0.2)] hover:shadow-[0_0_30px_rgba(250,204,21,0.4)] mt-4"
           >

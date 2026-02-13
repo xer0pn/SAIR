@@ -111,10 +111,30 @@ export const CameraDetails: React.FC = () => {
                       <stop offset="95%" stopColor="#facc15" stopOpacity={0} />
                     </linearGradient>
                   </defs>
-                  <XAxis dataKey="time" stroke="#64748b" fontSize={10} axisLine={false} tickLine={false} />
+                  <XAxis
+                    dataKey="time"
+                    stroke="#64748b"
+                    fontSize={10}
+                    axisLine={false}
+                    tickLine={false}
+                    tickFormatter={(time) => {
+                      try {
+                        return new Date(time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                      } catch (e) {
+                        return time;
+                      }
+                    }}
+                  />
                   <Tooltip
                     contentStyle={{ backgroundColor: '#111', border: '1px solid #333', borderRadius: '8px', color: '#fff' }}
                     itemStyle={{ color: '#facc15' }}
+                    labelFormatter={(label) => {
+                      try {
+                        return new Date(label).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+                      } catch (e) {
+                        return label;
+                      }
+                    }}
                   />
                   <Area type="monotone" dataKey="vehicles" stroke="#facc15" strokeWidth={2} fill="url(#goldGradient)" />
                 </AreaChart>

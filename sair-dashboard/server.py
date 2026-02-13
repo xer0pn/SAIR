@@ -468,15 +468,28 @@ async def manage_signal_cycles():
                     try:
                         # Handle potential 'Z' suffix and other variants
                         clean_ts = last_change_str.replace('Z', '+00:00')
-                        # Only take the first 26 chars to avoid excessive microsecond precision issues
-                        if '.' in clean_ts and '+' in clean_ts:
-                            parts = clean_ts.split('+')
-                            main_part = parts[0][:26]
-                            clean_ts = main_part + '+' + parts[1]
+                        
+                        # Normalize microsecond precision to 6 digits if a dot is present
+                        if '.' in clean_ts:
+                            base_part, rest = clean_ts.split('.', 1)
+                            # rest might be '64937+00:00' or '64937'
+                            import re
+                            match = re.search(r'^(\d+)(.*)$', rest)
+                            if match:
+                                micros = match.group(1)
+                                tz_part = match.group(2)
+                                micros = (micros + "000000")[:6]
+                                clean_ts = f"{base_part}.{micros}{tz_part}"
+                                
                         last_change = datetime.fromisoformat(clean_ts).replace(tzinfo=None)
                     except Exception as e:
-                        print(f"[SignalCycle] Error parsing timestamp {last_change_str}: {e}")
-                        last_change = now - timedelta(seconds=green + 1)
+                        if frame_count % 100 == 0: # Only print occasionally to avoid flood
+                            print(f"[SignalCycle] Warning: Falling back for {last_change_str}: {e}")
+                        try:
+                            # Fallback to a simpler parse if possible
+                            last_change = datetime.strptime(last_change_str.split('.')[0], "%Y-%m-%dT%H:%M:%S")
+                        except:
+                            last_change = now - timedelta(seconds=green + 1)
                 
                 elapsed = (now - last_change).total_seconds()
                 current_status = sig.get('status', 'GREEN')
@@ -712,55 +725,49 @@ def generate_camera_stream_sync(stream_url: str, enable_detection: bool = True):
         frame_count = 0
         detection_count = 0
         while True:
+            start_time = time.time()
             success, frame = cap.read()
+            read_time = time.time() - start_time
+            
             if not success:
                 print(f"[Stream] Lost connection to {stream_url}, attempting reconnect...")
                 cap.release()
                 time.sleep(0.5)
-                cap = cv2.VideoCapture(stream_url)
+                # Use 127.0.0.1 for local RTSP to be more robust
+                final_url = stream_url.replace("localhost", "127.0.0.1")
+                cap = cv2.VideoCapture(final_url)
                 cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
                 if not cap.isOpened():
-                    print(f"[Stream] Reconnect failed for {stream_url}")
+                    print(f"[Stream] Reconnect failed for {final_url}")
                     break
                 continue
             
             # Run AI detection if enabled
+            ai_time = 0
             if use_ai:
                 try:
+                    ai_start = time.time()
                     # Detect and annotate vehicles
                     frame, detections = vehicle_detector.detect_and_annotate(
                         frame,
                         color=(0, 255, 0),  # Green boxes
                         thickness=2
                     )
+                    ai_time = time.time() - ai_start
                     detection_count += len(detections)
                     
                     # Add detection info overlay
-                    cv2.putText(
-                        frame,
-                        f"Vehicles: {len(detections)}",
-                        (10, 30),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        0.7,
-                        (0, 255, 255),
-                        2
-                    )
-                    cv2.putText(
-                        frame,
-                        "AI: ON",
-                        (10, 60),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        0.6,
-                        (0, 255, 0),
-                        2
-                    )
+                    cv2.putText(frame, f"Vehicles: {len(detections)}", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+                    cv2.putText(frame, "AI: ON", (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
                 except Exception as e:
-                    # If detection fails, just use raw frame
-                    if frame_count % 100 == 0:
+                    if frame_count % 30 == 0:
                         print(f"[Stream] Detection error: {e}")
             
             # Encode frame to JPEG
-            ret, buffer = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
+            encode_start = time.time()
+            ret, buffer = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 60]) # Lower quality for speed
+            encode_time = time.time() - encode_start
+            
             if not ret:
                 continue
                 
@@ -769,14 +776,16 @@ def generate_camera_stream_sync(stream_url: str, enable_detection: bool = True):
                    b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
             
             frame_count += 1
-            if frame_count % 100 == 0:
-                if use_ai:
-                    print(f"[Stream] Streamed {frame_count} frames, {detection_count} total detections from {stream_url}")
-                else:
-                    print(f"[Stream] Streamed {frame_count} frames from {stream_url}")
+            if frame_count % 30 == 0:
+                total_latency = time.time() - start_time
+                fps = 1.0 / total_latency if total_latency > 0 else 0
+                print(f"[Stream] {stream_url}: Frame {frame_count} | Read: {read_time:.3f}s | AI: {ai_time:.3f}s | Encode: {encode_time:.3f}s | Total: {total_latency:.3f}s ({fps:.1f} FPS)")
             
-            # Small delay to control frame rate (approximately 20 FPS for AI processing)
-            time.sleep(0.05)
+            # Dynamic sleep to maintain target frame rate, accounting for processing time
+            # Aim for ~15 FPS max on CPU to avoid overheating/stalling
+            target_delay = 0.066 # ~15 FPS
+            actual_delay = max(0.001, target_delay - (time.time() - start_time))
+            time.sleep(actual_delay)
     except GeneratorExit:
         print(f"[Stream] Client disconnected from {stream_url}")
     except Exception as e:
@@ -1259,10 +1268,16 @@ if os.path.exists(STATIC_DIR):
     
     @app.get("/{full_path:path}")
     async def serve_spa(full_path: str):
-        """Serve React SPA - all routes return index.html."""
+        """Serve React SPA - serve file if exists, else return index.html."""
         # API routes are handled above, so this is for React routes
         if full_path.startswith("api/"):
             raise HTTPException(status_code=404, detail="API route not found")
+        
+        # Check if requested file exists in STATIC_DIR (e.g., logo.png, favicon.ico)
+        if full_path:
+            file_path = os.path.join(STATIC_DIR, full_path)
+            if os.path.isfile(file_path):
+                return FileResponse(file_path)
         
         index_path = os.path.join(STATIC_DIR, "index.html")
         if os.path.exists(index_path):

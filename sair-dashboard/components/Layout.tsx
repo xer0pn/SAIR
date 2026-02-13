@@ -67,6 +67,16 @@ export const Layout: React.FC = () => {
       {/* Sidebar */}
       <aside className="relative z-20 w-20 lg:w-64 bg-black/40 backdrop-blur-2xl border-r border-white/5 flex flex-col transition-all duration-300">
         <div className="h-24 flex items-center justify-center lg:justify-start lg:px-8 border-b border-white/5">
+          <div className="flex items-center group cursor-pointer" onClick={() => navigate('/')}>
+            <div className="relative">
+              <img src="/logo.png" alt="SAIR Logo" className="w-10 h-10 object-contain brightness-110 group-hover:scale-110 transition-transform duration-300" />
+              <div className="absolute -inset-2 bg-yellow-500/10 rounded-full blur-xl opacity-0 group-hover:opacity-100 transition-opacity"></div>
+            </div>
+            <div className="hidden lg:block ml-4">
+              <h2 className="text-xl font-black tracking-tighter text-white group-hover:text-yellow-400 transition-colors">SAIR</h2>
+              <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest leading-none">Intelligence</p>
+            </div>
+          </div>
         </div>
 
         <nav className="flex-1 py-8 px-4 space-y-3 overflow-y-auto">
