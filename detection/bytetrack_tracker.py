@@ -54,6 +54,10 @@ class TrackedVehicle:
     hit_streak: int = 0
     age: int = 0
 
+    # Segmentation mask aligned to the full frame (None for bbox-only models).
+    # Shape: (frame_H, frame_W), dtype uint8.
+    mask: Optional[np.ndarray] = field(default=None, repr=False)
+
     @property
     def stationary_duration(self) -> float:
         """Get how long the vehicle has been stationary (seconds)."""
@@ -179,6 +183,11 @@ class ByteTrackVehicleTracker:
     def _detections_to_supervision(self, detections: List[Detection]) -> sv.Detections:
         """Convert our Detection objects to Supervision Detections format.
 
+        When segmentation masks are present, they are stacked and passed to
+        sv.Detections so that ByteTrack can use mask IoU for matching instead
+        of the less reliable bbox IoU.  This dramatically reduces ID swaps in
+        congested traffic where bounding boxes heavily overlap.
+
         Args:
             detections: List of Detection objects from VehicleDetector
 
@@ -192,14 +201,28 @@ class ByteTrackVehicleTracker:
         xyxy = np.array([d.bbox for d in detections], dtype=np.float32)
         confidence = np.array([d.confidence for d in detections], dtype=np.float32)
         class_id = np.array([d.class_id for d in detections], dtype=int)
-
-        # Create class_name array for data dictionary
         class_names = np.array([d.class_name for d in detections])
+
+        # Stack segmentation masks when available (shape: N x H x W, dtype bool)
+        masks = None
+        if any(d.mask is not None for d in detections):
+            mask_list = []
+            for d in detections:
+                if d.mask is not None:
+                    mask_list.append(d.mask.astype(bool))
+                else:
+                    # Fallback: synthesise a mask from the bounding box
+                    dummy = np.zeros_like(detections[0].mask, dtype=bool)
+                    x1, y1, x2, y2 = d.bbox
+                    dummy[y1:y2, x1:x2] = True
+                    mask_list.append(dummy)
+            masks = np.stack(mask_list, axis=0)  # (N, H, W)
 
         return sv.Detections(
             xyxy=xyxy,
             confidence=confidence,
             class_id=class_id,
+            mask=masks,
             data={"class_name": class_names}
         )
 
@@ -220,10 +243,12 @@ class ByteTrackVehicleTracker:
         """
         current_time = time.time()
 
-        # Convert to Supervision format
+        # Convert to Supervision format (with masks when available)
         sv_detections = self._detections_to_supervision(detections)
 
-        # Run ByteTrack update - this assigns/maintains tracker IDs
+        # Run ByteTrack update - this assigns/maintains tracker IDs.
+        # When sv_detections.mask is not None, ByteTrack uses mask IoU for
+        # association which is far more reliable in dense/overlapping traffic.
         tracked_detections = self.byte_tracker.update_with_detections(sv_detections)
 
         # Track which vehicles we've seen this frame
@@ -244,7 +269,6 @@ class ByteTrackVehicleTracker:
                 if "class_name" in tracked_detections.data:
                     class_name = tracked_detections.data["class_name"][i]
                 else:
-                    # Fallback to COCO vehicle class mapping
                     class_name = {2: 'car', 3: 'motorcycle', 5: 'bus', 7: 'truck'}.get(
                         class_id, 'vehicle'
                     )
@@ -252,6 +276,11 @@ class ByteTrackVehicleTracker:
                 # Calculate centroid
                 x1, y1, x2, y2 = bbox
                 centroid = ((x1 + x2) // 2, (y1 + y2) // 2)
+
+                # Extract mask for this tracked detection (if seg model)
+                det_mask = None
+                if tracked_detections.mask is not None and i < len(tracked_detections.mask):
+                    det_mask = tracked_detections.mask[i].astype(np.uint8)
 
                 if tracker_id in self.vehicles:
                     # Update existing vehicle
@@ -266,6 +295,7 @@ class ByteTrackVehicleTracker:
                     vehicle.centroid = centroid
                     vehicle.bbox = bbox
                     vehicle.confidence = confidence
+                    vehicle.mask = det_mask
                     vehicle.last_seen = current_time
                     vehicle.hit_streak += 1
                     vehicle.age += 1
@@ -286,6 +316,7 @@ class ByteTrackVehicleTracker:
                         bbox=bbox,
                         class_name=class_name,
                         confidence=confidence,
+                        mask=det_mask,
                         first_seen=current_time,
                         last_seen=current_time,
                         hit_streak=1,

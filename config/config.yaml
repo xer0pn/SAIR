@@ -1,7 +1,10 @@
 detection:
-  # Model options: yolov5n (fast), yolov5s, yolov8n, yolov8s, yolov8m (accurate)
-  # yolov8n: Best balance of speed and accuracy for real-time traffic detection
-  model: "yolov8n"
+  # Model options:
+  #   yolov8n       – standard bbox-only (fastest)
+  #   yolov8n-seg   – segmentation masks; enables mask-IoU matching in ByteTrack
+  #                   which dramatically reduces ID swaps in dense congestion.
+  #                   ~20-30% slower than yolov8n but far more reliable.
+  model: "yolov8n-seg"
   # Confidence threshold: 0.5 is optimal for traffic scenes
   # - Catches partially occluded vehicles (common in congested traffic)
   # - Filters obvious false positives
@@ -73,5 +76,27 @@ tracking:
   max_disappeared: 50
   max_distance: 200
   iou_threshold: 0.05
+
+
+# Zone-based occupancy detector — runs in parallel with the tracker-based
+# accident detector and is immune to ID swaps during congestion.
+zones:
+  # How many vertical zones to divide each lane into.
+  # More zones → finer spatial resolution but smaller zones per vehicle.
+  zones_per_lane: 4
+
+  # How many zones in the same lane must be simultaneously occupied before
+  # the system treats it as a traffic jam rather than a single incident.
+  jam_threshold: 3
+
+  # Seconds to wait after surrounding zones clear before flagging a zone
+  # that remained occupied (jam-resolution detection).
+  jam_resolution_grace: 30.0
+
+  # Seconds a zone can be undetected (YOLO miss) without resetting its timer.
+  occupancy_gap_tolerance: 3.0
+
+  # Whether to draw the zone grid on the annotated video output.
+  show_zones: true
 
 

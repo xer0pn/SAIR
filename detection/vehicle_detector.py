@@ -1,10 +1,11 @@
 """
 Vehicle detector using YOLO.
 Detects vehicles (cars, motorcycles, buses, trucks) in video frames.
+Supports both standard (bbox) and segmentation (-seg) models.
 """
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import List, Tuple, Optional
 import numpy as np
 
@@ -16,6 +17,9 @@ class Detection:
     confidence: float
     class_id: int
     class_name: str
+    # Pixel mask from segmentation model (None for standard bbox models).
+    # Shape: (frame_H, frame_W), dtype uint8, values 0 or 1.
+    mask: Optional[np.ndarray] = field(default=None, repr=False)
 
     @property
     def center(self) -> Tuple[int, int]:
@@ -87,6 +91,11 @@ class VehicleDetector:
             print(f"[VehicleDetector] Error loading model: {e}")
             raise
 
+    @property
+    def is_segmentation(self) -> bool:
+        """True when the loaded model produces segmentation masks."""
+        return self.model_name.endswith('-seg')
+
     def detect(self, frame: np.ndarray) -> List[Detection]:
         """Detect vehicles in a frame.
 
@@ -94,12 +103,15 @@ class VehicleDetector:
             frame: BGR image as numpy array (from OpenCV)
 
         Returns:
-            List of Detection objects for vehicles found
+            List of Detection objects for vehicles found.
+            If a segmentation model is loaded, each Detection also carries
+            a per-pixel binary mask aligned to the frame dimensions.
         """
         if self.model is None:
             return []
 
         detections = []
+        frame_h, frame_w = frame.shape[:2]
 
         try:
             # Run inference
@@ -110,6 +122,9 @@ class VehicleDetector:
                 boxes = result.boxes
                 if boxes is None:
                     continue
+
+                # Segmentation masks (None for standard bbox models)
+                seg_masks = result.masks
 
                 for i in range(len(boxes)):
                     # Get class ID
@@ -128,11 +143,22 @@ class VehicleDetector:
                     x1, y1, x2, y2 = boxes.xyxy[i].tolist()
                     bbox = (int(x1), int(y1), int(x2), int(y2))
 
+                    # Extract segmentation mask when available
+                    mask = None
+                    if seg_masks is not None and i < len(seg_masks.data):
+                        import cv2
+                        raw = seg_masks.data[i].cpu().numpy()  # (H_mask, W_mask)
+                        # Resize to frame dimensions and binarise
+                        resized = cv2.resize(raw, (frame_w, frame_h),
+                                             interpolation=cv2.INTER_LINEAR)
+                        mask = (resized > 0.5).astype(np.uint8)
+
                     detections.append(Detection(
                         bbox=bbox,
                         confidence=confidence,
                         class_id=class_id,
-                        class_name=self.VEHICLE_CLASSES[class_id]
+                        class_name=self.VEHICLE_CLASSES[class_id],
+                        mask=mask
                     ))
 
         except Exception as e:

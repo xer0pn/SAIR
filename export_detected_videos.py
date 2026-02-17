@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """
-Export Detected Videos - Process videos through SAIR detection with overlays.
+Export Detected Videos — process test videos through the full SAIR pipeline.
 
-This script takes raw video files and outputs new MP4 files with:
-- Vehicle bounding boxes with tracking IDs
-- Stationary duration overlays
-- FPS counter
+Outputs MP4 files with:
+  - Segmentation mask overlays (coloured fills + contours) when yolov8*-seg is used
+  - Zone occupancy grid (grey → orange → red as a zone fills up)
+  - Per-vehicle stationary-duration counters
+  - "SUDDEN STOP" banner the moment a vehicle stops
+  - "ACCIDENT DETECTED" banner once stationary_threshold is exceeded
+  - FPS / frame / vehicle-count info bar
+
+The stationary threshold is intentionally set to 3 s for the demo so that
+both normal (moving) and accident (stuck) states are visible in short clips.
 """
 
 import os
@@ -16,257 +22,275 @@ import time
 import numpy as np
 from pathlib import Path
 
-# Add project root to path
 PROJECT_ROOT = Path(__file__).parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from detection.vehicle_detector import VehicleDetector
 from detection.bytetrack_tracker import create_tracker
 from detection.accident_detector import AccidentDetector
+from detection.zone_occupancy import ZoneOccupancyDetector
+
+# ── Demo threshold ────────────────────────────────────────────────────────────
+# Using 3 s instead of the production 60 s so short test clips show the full
+# colour-state progression: green (moving) → orange (sudden stop) → red (accident).
+DEMO_STATIONARY_THRESHOLD = 3.0
 
 
 def load_config() -> dict:
-    """Load configuration from config.yaml."""
     config_path = PROJECT_ROOT / "config" / "config.yaml"
     with open(config_path, 'r') as f:
         return yaml.safe_load(f)
 
 
+# ── Frame annotation ──────────────────────────────────────────────────────────
+
 def annotate_frame(
     frame: np.ndarray,
     tracked: list,
     accidents: list,
+    zone_detector: ZoneOccupancyDetector,
     accident_detector: AccidentDetector,
     fps: float,
-    frame_count: int
+    frame_count: int,
+    has_sudden_stop: bool,
 ) -> np.ndarray:
-    """Draw detection and tracking overlays on frame."""
+    """Draw all overlays onto *frame* and return the result."""
     annotated = frame.copy()
-    height, width = frame.shape[:2]
-    
-    # Draw tracked vehicles
+    h, w = annotated.shape[:2]
+
+    # 1. Zone occupancy grid (bottom layer)
+    accident_zone_ids = set(zone_detector.active_accidents.keys())
+    annotated = zone_detector.draw_zones(annotated, accident_zone_ids, alpha=0.22)
+
+    # 2. Per-vehicle overlays
     for vehicle in tracked:
         x1, y1, x2, y2 = vehicle.bbox
         cx, cy = vehicle.centroid
-        
-        # Color based on stationary status
-        if vehicle.stationary_duration > accident_detector.stationary_threshold:
-            color = (0, 0, 255)  # Red for accident
+        dur = vehicle.stationary_duration
+
+        # Colour coding
+        if dur > accident_detector.stationary_threshold:
+            color = (0, 0, 255)       # red   — accident
+            state = "ACCIDENT"
         elif vehicle.is_stationary:
-            color = (0, 165, 255)  # Orange for stationary
+            color = (0, 140, 255)     # orange — sudden stop
+            state = f"STOP {dur:.1f}s"
         else:
-            color = (0, 255, 0)  # Green for moving
-        
-        # Draw bounding box
-        cv2.rectangle(annotated, (x1, y1), (x2, y2), color, 2)
-        
-        # Draw vehicle ID label
+            color = (0, 200, 0)       # green  — normal / moving
+            state = ""
+
+        # Draw mask outline (seg model) or plain rect (bbox model)
+        mask = getattr(vehicle, 'mask', None)
+        if mask is not None:
+            overlay = annotated.copy()
+            overlay[mask > 0] = color
+            cv2.addWeighted(overlay, 0.30, annotated, 0.70, 0, annotated)
+            contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            cv2.drawContours(annotated, contours, -1, color, 2)
+        else:
+            cv2.rectangle(annotated, (x1, y1), (x2, y2), color, 2)
+
+        # Label
         label = f"ID:{vehicle.id}"
-        if vehicle.is_stationary:
-            label += f" {vehicle.stationary_duration:.0f}s"
-        
-        # Draw label with background
-        (label_w, label_h), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 2)
-        cv2.rectangle(annotated, (x1, y1 - label_h - 8), (x1 + label_w + 4, y1), color, -1)
-        cv2.putText(
-            annotated, label,
-            (x1 + 2, y1 - 5),
-            cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 2
-        )
-        
-        # Draw centroid
+        if state:
+            label += f" {state}"
+        (lw, lh), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
+        cy_label = max(y1 - 4, lh + 4)
+        cv2.rectangle(annotated, (x1, cy_label - lh - 4), (x1 + lw + 4, cy_label), color, -1)
+        cv2.putText(annotated, label, (x1 + 2, cy_label - 2),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
+
         cv2.circle(annotated, (cx, cy), 4, color, -1)
-    
-    # Draw accident warning overlay
+
+    # 3. Alert banners (top of frame)
     if accidents:
-        cv2.rectangle(annotated, (0, 0), (width, 60), (0, 0, 200), -1)
+        cv2.rectangle(annotated, (0, 0), (w, 50), (0, 0, 180), -1)
         cv2.putText(
             annotated,
-            f"ACCIDENT DETECTED - {len(accidents)} incident(s)",
-            (10, 40),
-            cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2
+            f"  ACCIDENT DETECTED — {len(accidents)} incident(s)",
+            (5, 35), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 255, 255), 2,
         )
-    
-    # Draw info bar at bottom
-    info_text = f"Vehicles: {len(tracked)} | FPS: {fps:.1f} | Frame: {frame_count}"
-    cv2.rectangle(annotated, (0, height - 30), (width, height), (0, 0, 0), -1)
-    cv2.putText(
-        annotated,
-        info_text,
-        (10, height - 8),
-        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1
+    elif has_sudden_stop:
+        cv2.rectangle(annotated, (0, 0), (w, 50), (0, 100, 220), -1)
+        cv2.putText(
+            annotated,
+            "  SUDDEN STOP DETECTED",
+            (5, 35), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 255, 255), 2,
+        )
+
+    # 4. Info bar (bottom)
+    bar_y = h - 28
+    cv2.rectangle(annotated, (0, bar_y), (w, h), (20, 20, 20), -1)
+    info = (
+        f"Vehicles: {len(tracked)}  |  "
+        f"Accidents: {len(accidents)}  |  "
+        f"FPS: {fps:.1f}  |  "
+        f"Frame: {frame_count}"
     )
-    
+    cv2.putText(annotated, info, (8, h - 8),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (200, 200, 200), 1)
+
     return annotated
 
+
+# ── Per-video processing ──────────────────────────────────────────────────────
 
 def process_video(
     input_path: str,
     output_path: str,
-    config: dict
+    config: dict,
 ) -> bool:
-    """Process a single video through the detection pipeline.
-    
-    Args:
-        input_path: Path to input video file
-        output_path: Path for output video file
-        config: Configuration dictionary
-        
-    Returns:
-        True if successful, False otherwise
-    """
-    print(f"\n{'='*60}")
-    print(f"Processing: {Path(input_path).name}")
-    print(f"Output: {Path(output_path).name}")
-    print('='*60)
-    
-    # Open input video
+    print(f"\n{'='*64}")
+    print(f"  INPUT : {Path(input_path).name}")
+    print(f"  OUTPUT: {Path(output_path).name}")
+    print('='*64)
+
     cap = cv2.VideoCapture(input_path)
     if not cap.isOpened():
-        print(f"Error: Could not open video {input_path}")
+        print(f"  ERROR: Cannot open {input_path}")
         return False
-    
-    # Get video properties
-    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    fps = cap.get(cv2.CAP_PROP_FPS)
-    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    
-    print(f"Video: {width}x{height} @ {fps:.2f} FPS, {total_frames} frames")
-    
-    # Create video writer with H.264 codec
+
+    vid_w    = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    vid_h    = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    vid_fps  = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    n_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    print(f"  {vid_w}x{vid_h} @ {vid_fps:.2f} FPS, {n_frames} frames "
+          f"({n_frames/vid_fps:.1f}s)")
+
     fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-    out = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
-    
+    out = cv2.VideoWriter(output_path, fourcc, vid_fps, (vid_w, vid_h))
     if not out.isOpened():
-        print(f"Error: Could not create output video {output_path}")
+        print(f"  ERROR: Cannot create {output_path}")
         cap.release()
         return False
-    
-    # Initialize detection components
-    detection_config = config.get('detection', {})
-    detector = VehicleDetector(
-        model_name=detection_config.get('model', 'yolov8n'),
-        confidence_threshold=detection_config.get('confidence_threshold', 0.5)
-    )
-    
-    tracking_config = config.get('tracking', {})
+
+    # ── Pipeline components ──
+    detection_cfg = config.get('detection', {})
+    tracking_cfg  = config.get('tracking', {})
+    lanes_cfg     = config.get('lanes', {})
+    zones_cfg     = config.get('zones', {})
+
+    model_name = detection_cfg.get('model', 'yolov8n-seg')
+    conf_thr   = detection_cfg.get('confidence_threshold', 0.3)
+
+    print(f"  Model     : {model_name}")
+    print(f"  Confidence: {conf_thr}")
+    print(f"  Tracker   : {tracking_cfg.get('algorithm', 'bytetrack')}")
+    print(f"  Stationary threshold: {DEMO_STATIONARY_THRESHOLD}s (demo mode)")
+
+    detector = VehicleDetector(model_name=model_name, confidence_threshold=conf_thr)
+
     tracker = create_tracker(
-        tracking_config.get('algorithm', 'bytetrack'),
-        tracking_config
+        tracking_cfg.get('algorithm', 'bytetrack'),
+        tracking_cfg,
     )
-    
+
     accident_detector = AccidentDetector(
-        stationary_threshold=detection_config.get('stationary_threshold_seconds', 60),
-        min_confidence=detection_config.get('confidence_threshold', 0.5)
+        stationary_threshold=DEMO_STATIONARY_THRESHOLD,
+        min_confidence=conf_thr,
     )
-    
-    # Process frames
+
+    boundaries  = lanes_cfg.get('boundaries', [0.33, 0.66])
+    num_lanes   = lanes_cfg.get('num_lanes', 3)
+    zone_detector = ZoneOccupancyDetector(
+        num_lanes=num_lanes,
+        lane_boundaries=boundaries,
+        frame_width=vid_w,
+        frame_height=vid_h,
+        zones_per_lane=zones_cfg.get('zones_per_lane', 4),
+        stationary_threshold=DEMO_STATIONARY_THRESHOLD,
+        jam_threshold=zones_cfg.get('jam_threshold', 3),
+        jam_resolution_grace=zones_cfg.get('jam_resolution_grace', 30.0),
+        occupancy_gap_tolerance=zones_cfg.get('occupancy_gap_tolerance', 3.0),
+    )
+
+    # ── Frame loop ──
     frame_count = 0
-    last_time = time.time()
-    current_fps = 0.0
-    
-    print(f"Processing frames with optimized settings...")
-    print(f"  Model: {detection_config.get('model', 'yolov8n')}")
-    print(f"  Confidence: {detection_config.get('confidence_threshold', 0.5)}")
-    print(f"  Tracker: {tracking_config.get('algorithm', 'bytetrack')}")
-    
+    t_last = time.time()
+    proc_fps = 0.0
+
+    print(f"\n  Processing…")
     while True:
         ret, frame = cap.read()
         if not ret:
             break
-        
+
         frame_count += 1
-        
-        # Calculate processing FPS
-        current_time = time.time()
-        current_fps = 1.0 / (current_time - last_time + 0.001)
-        last_time = current_time
-        
-        # Detect vehicles
+        t_now  = time.time()
+        proc_fps = 1.0 / max(t_now - t_last, 1e-6)
+        t_last = t_now
+
+        # Detect → track → accident check
         detections = detector.detect(frame)
-        
-        # Track vehicles
-        tracked = tracker.update(detections)
-        
-        # Check for accidents
-        accidents = accident_detector.check(tracked)
-        
-        # Annotate frame (no lanes)
+        tracked    = tracker.update(detections)
+        tracker_accidents = accident_detector.check(tracked)
+        zone_accidents    = zone_detector.update(tracked)
+
+        # Merge (tracker takes priority per lane)
+        tracker_lanes = {a.lane for a in tracker_accidents}
+        accidents = tracker_accidents + [
+            a for a in zone_accidents if a.lane not in tracker_lanes
+        ]
+
+        has_sudden_stop = any(v.is_stationary for v in tracked)
+
         annotated = annotate_frame(
             frame, tracked, accidents,
-            accident_detector, current_fps, frame_count
+            zone_detector, accident_detector,
+            proc_fps, frame_count, has_sudden_stop,
         )
-        
-        # Write frame
         out.write(annotated)
-        
-        # Progress update every 100 frames
-        if frame_count % 100 == 0:
-            progress = (frame_count / total_frames) * 100
-            print(f"  Progress: {progress:.1f}% ({frame_count}/{total_frames} frames)")
-    
-    # Cleanup
+
+        if frame_count % 50 == 0 or frame_count == n_frames:
+            pct = frame_count / max(n_frames, 1) * 100
+            n_acc = len(accidents)
+            print(f"    {pct:5.1f}%  frame {frame_count:4d}/{n_frames}  "
+                  f"vehicles={len(tracked)}  accidents={n_acc}")
+
     cap.release()
     out.release()
-    
-    print(f"✓ Completed! Output: {Path(output_path).name}")
-    print(f"  Total frames: {frame_count}")
-    
+
+    size_mb = Path(output_path).stat().st_size / 1024 / 1024
+    print(f"\n  Done — {frame_count} frames written → {Path(output_path).name} ({size_mb:.1f} MB)")
     return True
 
 
+# ── Entry point ───────────────────────────────────────────────────────────────
+
 def main():
-    """Main entry point."""
-    print("="*60)
-    print("SAIR Video Detection Export Tool")
-    print("="*60)
-    
-    # Load config
-    config = load_config()
-    detection_config = config.get('detection', {})
-    tracking_config = config.get('tracking', {})
-    
-    print(f"\nOptimized Settings:")
-    print(f"  Model: {detection_config.get('model', 'yolov8n')}")
-    print(f"  Confidence: {detection_config.get('confidence_threshold', 0.5)}")
-    print(f"  Tracker: {tracking_config.get('algorithm', 'bytetrack')}")
-    print(f"  Track activation: {tracking_config.get('track_activation_threshold', 0.2)}")
-    print(f"  Lost track buffer: {tracking_config.get('lost_track_buffer', 120)}")
-    
-    # Define videos to process
+    print("=" * 64)
+    print("  SAIR — Video Detection Export")
+    print("  Normal (green) + Sudden-stop (orange) + Accident (red)")
+    print("=" * 64)
+
+    config    = load_config()
     videos_dir = PROJECT_ROOT / "tests" / "test_videos"
-    videos = [
+
+    candidates = [
         ("cars1.mp4", "cars1_detected.mp4"),
+        ("car4.mp4",  "car4_detected.mp4"),
         ("cars2.mp4", "cars2_detected.mp4"),
         ("cars3.mp4", "cars3_detected.mp4"),
-        ("car4.mp4", "car4_detected.mp4"),
     ]
-    
-    # Process each video
+
     results = []
-    for input_name, output_name in videos:
-        input_path = videos_dir / input_name
-        output_path = videos_dir / output_name
-        
-        if not input_path.exists():
-            print(f"\nSkipping {input_name} - file not found")
-            results.append((input_name, False, "File not found"))
+    for inp_name, out_name in candidates:
+        inp = videos_dir / inp_name
+        out = videos_dir / out_name
+        if not inp.exists():
+            print(f"\n  [skip] {inp_name} — not found")
+            results.append((inp_name, False, "not found"))
             continue
-        
-        success = process_video(str(input_path), str(output_path), config)
-        results.append((input_name, success, "OK" if success else "Failed"))
-    
-    # Summary
-    print("\n" + "="*60)
-    print("SUMMARY")
-    print("="*60)
-    for name, success, status in results:
-        icon = "✓" if success else "✗"
-        print(f"  {icon} {name} -> {status}")
-    
-    successful = sum(1 for _, s, _ in results if s)
-    print(f"\nCompleted: {successful}/{len(results)} videos processed successfully")
+        ok = process_video(str(inp), str(out), config)
+        results.append((inp_name, ok, "OK" if ok else "FAILED"))
+
+    print("\n" + "=" * 64)
+    print("  SUMMARY")
+    print("=" * 64)
+    for name, ok, status in results:
+        print(f"  {'✓' if ok else '✗'}  {name:20s}  {status}")
+    done = sum(1 for _, ok, _ in results if ok)
+    print(f"\n  {done}/{len(results)} videos exported successfully")
 
 
 if __name__ == "__main__":
