@@ -18,25 +18,25 @@ paths:
   # Camera 1 - cars1.mp4 (Downscaled to 480p for stability)
   camera1:
     source: publisher
-    runOnInit: ffmpeg -re -stream_loop -1 -i ../tests/test_videos/cars1.mp4 -vf scale=854:480 -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -keyint_min 30 -sc_threshold 0 -b:v 1500k -c:a aac -f rtsp rtsp://localhost:8554/camera1
+    runOnInit: ffmpeg -re -stream_loop -1 -i "/Users/samibadrani/Library/Mobile Documents/iCloud~md~obsidian/Documents/MemoryCloud/memory/academic/semester_7_fall_2025/graduation_project/sair_project/tests/test_videos/cars1.mp4" -vf scale=854:480 -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -keyint_min 30 -sc_threshold 0 -b:v 1500k -c:a aac -f rtsp rtsp://localhost:8554/camera1
     runOnInitRestart: yes
     
   # Camera 2 - cars2.mp4 (Downscaled to 360p with lower bitrate for 4K source)
   camera2:
     source: publisher
-    runOnInit: ffmpeg -re -stream_loop -1 -i ../tests/test_videos/cars2.mp4 -vf scale=640:360 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/camera2
+    runOnInit: ffmpeg -re -stream_loop -1 -i "/Users/samibadrani/Library/Mobile Documents/iCloud~md~obsidian/Documents/MemoryCloud/memory/academic/semester_7_fall_2025/graduation_project/sair_project/tests/test_videos/cars2.mp4" -vf scale=640:360 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/camera2
     runOnInitRestart: yes
 
   # Camera 3 - cars3.mp4 (Downscaled to 360p with lower bitrate for large file)
   camera3:
     source: publisher
-    runOnInit: ffmpeg -re -stream_loop -1 -i ../tests/test_videos/cars3.mp4 -vf scale=640:360 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/camera3
+    runOnInit: ffmpeg -re -stream_loop -1 -i "/Users/samibadrani/Library/Mobile Documents/iCloud~md~obsidian/Documents/MemoryCloud/memory/academic/semester_7_fall_2025/graduation_project/sair_project/tests/test_videos/cars3.mp4" -vf scale=640:360 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/camera3
     runOnInitRestart: yes
 
   # Camera 4 - cars4.mp4 (Note: file on disk is car4.mp4)
   camera4:
     source: publisher
-    runOnInit: ffmpeg -re -stream_loop -1 -i ../tests/test_videos/car4.mp4 -vf scale=640:360 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/camera4
+    runOnInit: ffmpeg -re -stream_loop -1 -i "/Users/samibadrani/Library/Mobile Documents/iCloud~md~obsidian/Documents/MemoryCloud/memory/academic/semester_7_fall_2025/graduation_project/sair_project/tests/test_videos/car4.mp4" -vf scale=640:360 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/camera4
     runOnInitRestart: yes
 
 
