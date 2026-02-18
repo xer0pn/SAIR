@@ -104,6 +104,22 @@
     .leaflet-popup-tip {
       background: rgba(10, 10, 10, 0.9) !important;
     }
+
+    /* Notification Dropdown Animation */
+    @keyframes notificationFadeIn {
+      from {
+        opacity: 0;
+        transform: translateY(-8px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .notification-dropdown {
+      animation: notificationFadeIn 0.2s ease-out forwards;
+    }
   </style>
   <script type="importmap">
 {

@@ -1,6 +1,14 @@
-import React, { useState } from 'react';
-import { Bell, Eye, Shield, Save, Volume2, Cpu } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Bell, Eye, Shield, Save, Volume2, Cpu, VolumeX, BellOff, CheckCircle, XCircle } from 'lucide-react';
 import { toast } from 'react-toastify';
+import { 
+  getSettings, 
+  saveSettings, 
+  requestNotificationPermission, 
+  getNotificationPermissionStatus,
+  testSound,
+  testNotification 
+} from '../utils/notifications';
 
 export const Settings: React.FC = () => {
   const [settings, setSettings] = useState({
@@ -10,12 +18,105 @@ export const Settings: React.FC = () => {
     autoArchive: false,
     darkMode: true
   });
+  const [permissionStatus, setPermissionStatus] = useState<'granted' | 'denied' | 'default' | 'unsupported'>('default');
+
+  useEffect(() => {
+    const loadedSettings = getSettings();
+    setSettings(loadedSettings);
+    setPermissionStatus(getNotificationPermissionStatus());
+  }, []);
+
+  const handleToggleNotifications = async () => {
+    const newValue = !settings.notifications;
+    
+    if (newValue) {
+      const granted = await requestNotificationPermission();
+      setPermissionStatus(getNotificationPermissionStatus());
+      
+      if (!granted) {
+        toast.error("Notification permission denied. Please enable in browser settings.", {
+          position: "bottom-right",
+          theme: "dark"
+        });
+        return;
+      }
+    }
+    
+    const newSettings = { ...settings, notifications: newValue };
+    setSettings(newSettings);
+    saveSettings(newSettings);
+  };
+
+  const handleToggleSound = () => {
+    const newSettings = { ...settings, soundAlerts: !settings.soundAlerts };
+    setSettings(newSettings);
+    saveSettings(newSettings);
+  };
 
   const handleSave = () => {
+    saveSettings(settings);
     toast.success("System configurations saved successfully", {
       position: "bottom-right",
       theme: "dark"
     });
+  };
+
+  const handleTestSound = () => {
+    testSound();
+    toast.info("Playing test sound...", {
+      position: "bottom-right",
+      theme: "dark",
+      autoClose: 2000
+    });
+  };
+
+  const handleTestNotification = async () => {
+    if (permissionStatus !== 'granted') {
+      const granted = await requestNotificationPermission();
+      setPermissionStatus(getNotificationPermissionStatus());
+      if (!granted) {
+        toast.error("Please enable notifications first", {
+          position: "bottom-right",
+          theme: "dark"
+        });
+        return;
+      }
+    }
+    testNotification();
+    toast.info("Test notification sent!", {
+      position: "bottom-right",
+      theme: "dark",
+      autoClose: 2000
+    });
+  };
+
+  const getPermissionBadge = () => {
+    switch (permissionStatus) {
+      case 'granted':
+        return (
+          <span className="flex items-center gap-1 text-xs text-green-400 bg-green-500/20 px-2 py-0.5 rounded-full border border-green-500/30">
+            <CheckCircle className="w-3 h-3" /> Granted
+          </span>
+        );
+      case 'denied':
+        return (
+          <span className="flex items-center gap-1 text-xs text-red-400 bg-red-500/20 px-2 py-0.5 rounded-full border border-red-500/30">
+            <XCircle className="w-3 h-3" /> Blocked
+          </span>
+        );
+      case 'unsupported':
+        return (
+          <span className="flex items-center gap-1 text-xs text-slate-400 bg-slate-500/20 px-2 py-0.5 rounded-full border border-slate-500/30">
+            Unsupported
+          </span>
+        );
+      default:
+        return (
+          <span className="flex items-center gap-1 text-xs text-yellow-400 bg-yellow-500/20 px-2 py-0.5 rounded-full border border-yellow-500/30">
+            Not Requested
+          </span>
+        );
+    }
   };
 
   return (
@@ -70,37 +171,69 @@ export const Settings: React.FC = () => {
             </div>
             <div>
               <h3 className="text-xl font-bold text-white">Alerts & Notifications</h3>
-              <p className="text-sm text-slate-400">Manage how you receive incident updates</p>
+              <p className="text-sm text-slate-400">Traffic officers receive notifications for any road disruption, minor or major</p>
             </div>
           </div>
 
           <div className="space-y-4">
             <div className="flex items-center justify-between p-4 bg-white/5 rounded-xl border border-white/5 hover:bg-white/10 transition-colors">
               <div className="flex items-center">
-                <Shield className="w-5 h-5 text-slate-400 mr-4" />
+                {settings.notifications ? <Bell className="w-5 h-5 text-green-400 mr-4" /> : <BellOff className="w-5 h-5 text-slate-400 mr-4" />}
                 <div>
-                  <p className="text-sm font-bold text-white">Push Notifications</p>
-                  <p className="text-xs text-slate-500">Browser alerts for critical incidents</p>
+                  <div className="flex items-center gap-2">
+                    <p className="text-sm font-bold text-white">Push Notifications</p>
+                    {getPermissionBadge()}
+                  </div>
+                  <p className="text-xs text-slate-500">Browser alerts for all road disruptions</p>
                 </div>
               </div>
               <label className="relative inline-flex items-center cursor-pointer">
-                <input type="checkbox" checked={settings.notifications} onChange={() => setSettings(s => ({ ...s, notifications: !s.notifications }))} className="sr-only peer" />
+                <input type="checkbox" checked={settings.notifications} onChange={handleToggleNotifications} className="sr-only peer" />
                 <div className="w-12 h-7 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[4px] after:left-[4px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-yellow-400 shadow-inner"></div>
               </label>
             </div>
 
             <div className="flex items-center justify-between p-4 bg-white/5 rounded-xl border border-white/5 hover:bg-white/10 transition-colors">
               <div className="flex items-center">
-                <Volume2 className="w-5 h-5 text-slate-400 mr-4" />
+                {settings.soundAlerts ? <Volume2 className="w-5 h-5 text-green-400 mr-4" /> : <VolumeX className="w-5 h-5 text-slate-400 mr-4" />}
                 <div>
                   <p className="text-sm font-bold text-white">Sound Alerts</p>
-                  <p className="text-xs text-slate-500">Play alarm sound on high severity events</p>
+                  <p className="text-xs text-slate-500">Audio alerts for HIGH and CRITICAL incidents</p>
                 </div>
               </div>
               <label className="relative inline-flex items-center cursor-pointer">
-                <input type="checkbox" checked={settings.soundAlerts} onChange={() => setSettings(s => ({ ...s, soundAlerts: !s.soundAlerts }))} className="sr-only peer" />
+                <input type="checkbox" checked={settings.soundAlerts} onChange={handleToggleSound} className="sr-only peer" />
                 <div className="w-12 h-7 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[4px] after:left-[4px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-yellow-400 shadow-inner"></div>
               </label>
+            </div>
+
+            <div className="flex gap-3 mt-4">
+              <button
+                onClick={handleTestNotification}
+                disabled={!settings.notifications}
+                className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-blue-500/20 hover:bg-blue-500/30 disabled:bg-slate-700/50 disabled:text-slate-500 text-blue-400 disabled:text-slate-500 rounded-xl border border-blue-500/30 disabled:border-slate-600/30 transition-all font-bold text-sm"
+              >
+                <Bell className="w-4 h-4" />
+                Test Notification
+              </button>
+              <button
+                onClick={handleTestSound}
+                disabled={!settings.soundAlerts}
+                className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-orange-500/20 hover:bg-orange-500/30 disabled:bg-slate-700/50 disabled:text-slate-500 text-orange-400 disabled:text-slate-500 rounded-xl border border-orange-500/30 disabled:border-slate-600/30 transition-all font-bold text-sm"
+              >
+                <Volume2 className="w-4 h-4" />
+                Test Sound
+              </button>
+            </div>
+
+            <div className="p-4 bg-blue-500/10 border border-blue-500/20 rounded-xl mt-4">
+              <p className="text-xs text-blue-300/80 leading-relaxed">
+                <strong>Notification Levels:</strong><br />
+                • <span className="text-blue-400">LOW</span> - Minor disruptions (toast only)<br />
+                • <span className="text-yellow-400">MEDIUM</span> - Standard incidents (toast)<br />
+                • <span className="text-orange-400">HIGH</span> - Priority incidents (toast + sound)<br />
+                • <span className="text-red-400">CRITICAL</span> - Major disruptions (toast + sound + push)
+              </p>
             </div>
           </div>
         </div>

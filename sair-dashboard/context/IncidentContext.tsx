@@ -1,6 +1,6 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { Incident, IncidentSeverity, IncidentType } from '../types';
+import { Incident, IncidentSeverity, IncidentType, EmergencyDispatch } from '../types';
 import { getIncidents, resolveIncident as apiResolveIncident, Incident as ApiIncident, IncidentFilters } from '../services/api';
 import { socketService, WebSocketMessage } from '../services/socket';
 
@@ -14,6 +14,8 @@ interface IncidentContextType {
   getIncidentsByCamera: (cameraId: string) => Incident[];
   refreshIncidents: () => Promise<void>;
   fetchWithFilters: (filters: IncidentFilters) => Promise<void>;
+  emergencyDispatches: EmergencyDispatch[];
+  addEmergencyDispatch: (dispatch: EmergencyDispatch) => void;
 }
 
 const IncidentContext = createContext<IncidentContextType | undefined>(undefined);
@@ -51,8 +53,13 @@ export const IncidentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isConnected, setIsConnected] = useState(false);
+  const [emergencyDispatches, setEmergencyDispatches] = useState<EmergencyDispatch[]>([]);
 
   const activeIncidentsCount = incidents.filter(i => !i.resolved).length;
+
+  const addEmergencyDispatch = useCallback((dispatch: EmergencyDispatch) => {
+    setEmergencyDispatches((prev) => [dispatch, ...prev]);
+  }, []);
 
   const refreshIncidents = useCallback(async () => {
     try {
@@ -114,6 +121,9 @@ export const IncidentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } else if (message.type === 'incident_update') {
       const data = message.data as ApiIncident;
       setIncidents(prev => prev.map(inc => inc.id === String(data.id) ? apiToIncident(data) : inc));
+    } else if (message.type === 'emergency_dispatched') {
+      const dispatch = message.data as EmergencyDispatch;
+      setEmergencyDispatches(prev => [dispatch, ...prev]);
     }
   }, []);
 
@@ -143,6 +153,8 @@ export const IncidentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       getIncidentsByCamera,
       refreshIncidents,
       fetchWithFilters,
+      emergencyDispatches,
+      addEmergencyDispatch,
     }}>
       {children}
     </IncidentContext.Provider>

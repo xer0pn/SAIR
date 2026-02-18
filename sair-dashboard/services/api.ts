@@ -31,6 +31,20 @@ export interface Incident {
     metadata?: Record<string, unknown>;
 }
 
+export interface EmergencyDispatch {
+    id: string;
+    incidentId: string;
+    incidentType: string;
+    cameraId: string;
+    cameraName: string;
+    location: string;
+    dispatchType: string;
+    status: string;
+    estimatedArrivalMinutes: number;
+    timestamp: string;
+    notes?: string;
+}
+
 export interface Settings {
     notifications: boolean;
     soundAlerts: boolean;
@@ -194,5 +208,29 @@ export async function getStatus(): Promise<Record<string, unknown>> {
 export async function healthCheck(): Promise<{ status: string; timestamp: string }> {
     const res = await fetch('/health');
     if (!res.ok) throw new Error('Health check failed');
+    return res.json();
+}
+
+// Emergency Response
+export async function triggerTestEmergency(): Promise<{ status: string; dispatch: EmergencyDispatch }> {
+    const res = await fetch(`${API_BASE}/emergency/test`, { method: 'POST' });
+    if (!res.ok) throw new Error('Failed to trigger test emergency');
+    return res.json();
+}
+
+// Signal Batch Control
+export async function setAllSignalsStatus(status: 'RED' | 'YELLOW' | 'GREEN'): Promise<{ status: string; count: number; signal_status: string }> {
+    const res = await fetch(`${API_BASE}/signals/all/status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status }),
+    });
+    if (!res.ok) throw new Error('Failed to set all signals status');
+    return res.json();
+}
+
+export async function setAllSignalsAuto(): Promise<{ status: string; count: number }> {
+    const res = await fetch(`${API_BASE}/signals/all/auto`, { method: 'POST' });
+    if (!res.ok) throw new Error('Failed to set all signals to auto');
     return res.json();
 }

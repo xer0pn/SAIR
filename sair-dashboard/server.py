@@ -16,7 +16,15 @@ from typing import Dict, List, Optional, Any, Set, Union
 from contextlib import asynccontextmanager
 
 import yaml
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Query, File, UploadFile
+from fastapi import (
+    FastAPI,
+    WebSocket,
+    WebSocketDisconnect,
+    HTTPException,
+    Query,
+    File,
+    UploadFile,
+)
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
@@ -35,10 +43,9 @@ from core.hardware_output import create_hardware_output, HardwareOutput
 vehicle_detector = None
 try:
     from detection.vehicle_detector import VehicleDetector
+
     vehicle_detector = VehicleDetector(
-        model_name="yolov8n",
-        confidence_threshold=0.5,
-        device="cpu"
+        model_name="yolov8n", confidence_threshold=0.5, device="cpu"
     )
     print("[Server] YOLO VehicleDetector loaded successfully")
 except ImportError as e:
@@ -57,16 +64,16 @@ STATIC_DIR = os.path.join(os.path.dirname(__file__), "dist")
 # Load configuration
 config = {}
 try:
-    with open(CONFIG_PATH, 'r') as f:
+    with open(CONFIG_PATH, "r") as f:
         config = yaml.safe_load(f)
     print(f"[Server] Loaded config from {CONFIG_PATH}")
 except FileNotFoundError:
     print(f"[Server] Config not found at {CONFIG_PATH}, using defaults")
 
 # Get database config
-db_config = config.get('database', {'mode': 'sqlite', 'sqlite_path': DATABASE_PATH})
-if db_config.get('mode') == 'sqlite' and not db_config.get('sqlite_path'):
-    db_config['sqlite_path'] = DATABASE_PATH
+db_config = config.get("database", {"mode": "sqlite", "sqlite_path": DATABASE_PATH})
+if db_config.get("mode") == "sqlite" and not db_config.get("sqlite_path"):
+    db_config["sqlite_path"] = DATABASE_PATH
 
 # Create database instance
 db: Database = None  # Will be initialized in lifespan
@@ -79,9 +86,10 @@ hw_output: HardwareOutput = None  # Will be initialized in lifespan
 
 # ==================== SQLite Helpers (for analytics) ====================
 
+
 def get_sqlite_db():
     """Get SQLite connection for complex queries not in abstraction."""
-    path = db_config.get('sqlite_path', DATABASE_PATH)
+    path = db_config.get("sqlite_path", DATABASE_PATH)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     return conn
@@ -100,9 +108,9 @@ def init_sqlite_db():
     """Initialize SQLite database tables if they don't exist (for SQLite mode only)."""
     conn = get_sqlite_db()
     cursor = conn.cursor()
-    
+
     # Cameras table
-    cursor.execute('''
+    cursor.execute("""
         CREATE TABLE IF NOT EXISTS cameras (
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
@@ -113,10 +121,10 @@ def init_sqlite_db():
             stream_url TEXT,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP
         )
-    ''')
-    
+    """)
+
     # Incidents table
-    cursor.execute('''
+    cursor.execute("""
         CREATE TABLE IF NOT EXISTS incidents (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             camera_id TEXT NOT NULL,
@@ -131,19 +139,19 @@ def init_sqlite_db():
             metadata TEXT,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP
         )
-    ''')
-    
+    """)
+
     # Settings table
-    cursor.execute('''
+    cursor.execute("""
         CREATE TABLE IF NOT EXISTS settings (
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL,
             updated_at TEXT DEFAULT CURRENT_TIMESTAMP
         )
-    ''')
-    
+    """)
+
     # Traffic stats table
-    cursor.execute('''
+    cursor.execute("""
         CREATE TABLE IF NOT EXISTS traffic_stats (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             timestamp TEXT NOT NULL,
@@ -152,49 +160,58 @@ def init_sqlite_db():
             avg_speed REAL,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP
         )
-    ''')
-    
+    """)
+
     # Create indexes
-    cursor.execute('CREATE INDEX IF NOT EXISTS idx_incidents_status ON incidents(status)')
-    cursor.execute('CREATE INDEX IF NOT EXISTS idx_incidents_timestamp ON incidents(timestamp DESC)')
-    cursor.execute('CREATE INDEX IF NOT EXISTS idx_traffic_stats_timestamp ON traffic_stats(timestamp DESC)')
-    
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_incidents_status ON incidents(status)"
+    )
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_incidents_timestamp ON incidents(timestamp DESC)"
+    )
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_traffic_stats_timestamp ON traffic_stats(timestamp DESC)"
+    )
+
     conn.commit()
     conn.close()
-    print(f"[Server] SQLite database initialized: {db_config.get('sqlite_path', DATABASE_PATH)}")
+    print(
+        f"[Server] SQLite database initialized: {db_config.get('sqlite_path', DATABASE_PATH)}"
+    )
 
 
 # ==================== WebSocket Manager ====================
 
+
 class ConnectionManager:
     """Manages WebSocket connections for real-time updates."""
-    
+
     def __init__(self):
         self.active_connections: Set[WebSocket] = set()
-    
+
     async def connect(self, websocket: WebSocket):
         await websocket.accept()
         self.active_connections.add(websocket)
         print(f"[WebSocket] Client connected. Total: {len(self.active_connections)}")
-    
+
     def disconnect(self, websocket: WebSocket):
         self.active_connections.discard(websocket)
         print(f"[WebSocket] Client disconnected. Total: {len(self.active_connections)}")
-    
+
     async def broadcast(self, message: Dict[str, Any]):
         """Send message to all connected clients."""
         if not self.active_connections:
             return
-        
+
         data = json.dumps(message)
         disconnected = set()
-        
+
         for connection in self.active_connections:
             try:
                 await connection.send_text(data)
             except Exception:
                 disconnected.add(connection)
-        
+
         # Clean up disconnected clients
         self.active_connections -= disconnected
 
@@ -203,6 +220,7 @@ manager = ConnectionManager()
 
 
 # ==================== Pydantic Models ====================
+
 
 class CameraCreate(BaseModel):
     id: str
@@ -233,6 +251,7 @@ class SettingsUpdate(BaseModel):
 
 class TrafficRecord(BaseModel):
     """Request body for recording traffic stats."""
+
     camera_id: str
     vehicle_count: int
     avg_speed: Optional[float] = None
@@ -241,11 +260,13 @@ class TrafficRecord(BaseModel):
 
 class FrameUpload(BaseModel):
     """Request body for uploading a frame from detection engine."""
+
     camera_id: str
     frame_base64: str  # Base64-encoded JPEG
 
 
 # ==================== Signal Models ====================
+
 
 class SignalCreate(BaseModel):
     id: str
@@ -283,6 +304,7 @@ health_check_task = None
 
 class StreamValidation(BaseModel):
     """Request body for stream validation."""
+
     url: str
 
 
@@ -293,32 +315,39 @@ def validate_stream_url(url: str, timeout: int = 5) -> tuple[bool, str]:
     """
     import urllib.request
     import urllib.error
-    
+
     if not url:
         return False, "No URL provided"
-    
+
     # Validate URL format
-    if not (url.startswith('http://') or url.startswith('https://') or 
-            url.startswith('rtsp://') or url.startswith('/')):
-        return False, "Invalid URL format. Must start with http://, https://, rtsp://, or /"
-    
+    if not (
+        url.startswith("http://")
+        or url.startswith("https://")
+        or url.startswith("rtsp://")
+        or url.startswith("/")
+    ):
+        return (
+            False,
+            "Invalid URL format. Must start with http://, https://, rtsp://, or /",
+        )
+
     # Local/relative URLs are always considered valid
-    if url.startswith('/'):
+    if url.startswith("/"):
         return True, "Local URL accepted"
-    
+
     # Test HTTP/HTTPS URLs
-    if url.startswith('http://') or url.startswith('https://'):
+    if url.startswith("http://") or url.startswith("https://"):
         try:
-            req = urllib.request.Request(url, method='HEAD')
-            req.add_header('User-Agent', 'SAIR-HealthCheck/1.0')
+            req = urllib.request.Request(url, method="HEAD")
+            req.add_header("User-Agent", "SAIR-HealthCheck/1.0")
             urllib.request.urlopen(req, timeout=timeout)
             return True, "HTTP stream accessible"
         except urllib.error.HTTPError as e:
             # Some streams return 405 for HEAD but work fine
             if e.code == 405:
                 try:
-                    req = urllib.request.Request(url, method='GET')
-                    req.add_header('User-Agent', 'SAIR-HealthCheck/1.0')
+                    req = urllib.request.Request(url, method="GET")
+                    req.add_header("User-Agent", "SAIR-HealthCheck/1.0")
                     resp = urllib.request.urlopen(req, timeout=timeout)
                     resp.read(1024)  # Read small chunk to verify
                     resp.close()
@@ -330,14 +359,15 @@ def validate_stream_url(url: str, timeout: int = 5) -> tuple[bool, str]:
             return False, f"Connection failed: {str(e.reason)}"
         except Exception as e:
             return False, f"Error: {str(e)}"
-    
+
     # Test RTSP URLs using OpenCV if available
-    if url.startswith('rtsp://'):
+    if url.startswith("rtsp://"):
         try:
             import cv2
+
             cap = cv2.VideoCapture(url)
             cap.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, timeout * 1000)
-            
+
             if cap.isOpened():
                 ret, _ = cap.read()
                 cap.release()
@@ -352,7 +382,7 @@ def validate_stream_url(url: str, timeout: int = 5) -> tuple[bool, str]:
             return True, "RTSP URL format valid (OpenCV not available for full check)"
         except Exception as e:
             return False, f"RTSP error: {str(e)}"
-    
+
     return False, "Unknown URL type"
 
 
@@ -361,34 +391,44 @@ async def check_camera_health():
     while True:
         try:
             await asyncio.sleep(30)  # Check every 30 seconds
-            
+
             # Wait for db to be initialized
             if db is None:
                 continue
-            
+
             cameras = db.get_cameras()
-            
+
             for cam in cameras:
-                camera_id = cam.get('id') if isinstance(cam, dict) else cam['id']
-                stream_url = cam.get('stream_url') if isinstance(cam, dict) else cam['stream_url']
-                current_status = cam.get('status') if isinstance(cam, dict) else cam['status']
-                
+                camera_id = cam.get("id") if isinstance(cam, dict) else cam["id"]
+                stream_url = (
+                    cam.get("stream_url")
+                    if isinstance(cam, dict)
+                    else cam["stream_url"]
+                )
+                current_status = (
+                    cam.get("status") if isinstance(cam, dict) else cam["status"]
+                )
+
                 # Use the validation helper
                 is_valid, message = validate_stream_url(stream_url, timeout=5)
-                new_status = 'online' if is_valid else 'offline'
-                
+                new_status = "online" if is_valid else "offline"
+
                 # Update if status changed
                 if new_status != current_status:
-                    db.update_camera(camera_id, {'status': new_status})
-                    
-                    print(f"[HealthCheck] Camera {camera_id}: {current_status} -> {new_status} ({message})")
-                    
+                    db.update_camera(camera_id, {"status": new_status})
+
+                    print(
+                        f"[HealthCheck] Camera {camera_id}: {current_status} -> {new_status} ({message})"
+                    )
+
                     # Broadcast status change
-                    await manager.broadcast({
-                        "type": "camera_updated",
-                        "data": {"id": camera_id, "status": new_status}
-                    })
-        
+                    await manager.broadcast(
+                        {
+                            "type": "camera_updated",
+                            "data": {"id": camera_id, "status": new_status},
+                        }
+                    )
+
         except asyncio.CancelledError:
             print("[HealthCheck] Task cancelled")
             break
@@ -405,10 +445,10 @@ async def manage_signal_cycles():
         try:
             await asyncio.sleep(1)  # Tick every second for timing accuracy
             refresh_counter += 1
-            
+
             if db is None:
                 continue
-            
+
             # Refresh signal data from database every 5 seconds to reduce load/spam
             if not signals_data or refresh_counter >= 5:
                 signals_data = db.get_signals()
@@ -416,11 +456,11 @@ async def manage_signal_cycles():
 
             now = datetime.now()
             current_time_str = now.strftime("%H:%M")
-            
+
             for sig in signals_data:
                 # Check for per-signal scheduled rules
                 scheduled_status = None
-                sig_schedule = sig.get('schedule', [])
+                sig_schedule = sig.get("schedule", [])
                 if sig_schedule and isinstance(sig_schedule, list):
                     for rule in sig_schedule:
                         if len(rule) >= 3:
@@ -428,99 +468,131 @@ async def manage_signal_cycles():
                             if start <= current_time_str < end:
                                 scheduled_status = status
                                 break
-                            elif start > end: # Overnight rule
+                            elif start > end:  # Overnight rule
                                 if current_time_str >= start or current_time_str < end:
                                     scheduled_status = status
                                     break
-                
+
                 # If a scheduled rule is active, it overrides AUTO mode
-                if scheduled_status and sig.get('mode') == 'AUTO':
-                    if sig.get('status') != scheduled_status:
-                        db.update_signal(sig['id'], {
-                            'status': scheduled_status,
-                            'last_cycle_change': now.isoformat()
-                        })
-                        print(f"[SignalSchedule] Override Signal {sig.get('name', sig['id'])}: {scheduled_status} (Schedule Active)")
-                        
-                        await manager.broadcast({
-                            "type": "signal_updated",
-                            "data": {"id": sig['id'], "status": scheduled_status, "last_cycle_change": now.isoformat()}
-                        })
-                        
+                if scheduled_status and sig.get("mode") == "AUTO":
+                    if sig.get("status") != scheduled_status:
+                        db.update_signal(
+                            sig["id"],
+                            {
+                                "status": scheduled_status,
+                                "last_cycle_change": now.isoformat(),
+                            },
+                        )
+                        print(
+                            f"[SignalSchedule] Override Signal {sig.get('name', sig['id'])}: {scheduled_status} (Schedule Active)"
+                        )
+
+                        await manager.broadcast(
+                            {
+                                "type": "signal_updated",
+                                "data": {
+                                    "id": sig["id"],
+                                    "status": scheduled_status,
+                                    "last_cycle_change": now.isoformat(),
+                                },
+                            }
+                        )
+
                         if hw_output:
-                            hw_output.send_signal_status(sig['id'], scheduled_status, sig.get('esp32_url'))
+                            hw_output.send_signal_status(
+                                sig["id"], scheduled_status, sig.get("esp32_url")
+                            )
                     continue
 
-                if sig.get('mode') != 'AUTO':
+                if sig.get("mode") != "AUTO":
                     continue
-                
+
                 # Get timing values
-                green = sig.get('green_duration', 30)
-                yellow = sig.get('yellow_duration', 5)
-                red = sig.get('red_duration', 30)
-                
+                green = sig.get("green_duration", 30)
+                yellow = sig.get("yellow_duration", 5)
+                red = sig.get("red_duration", 30)
+
                 # Get last change time
-                last_change_str = sig.get('last_cycle_change')
+                last_change_str = sig.get("last_cycle_change")
                 if not last_change_str:
                     last_change = now - timedelta(seconds=green + 1)
                 else:
                     # Robust parsing for ISO format with Z or offsets
                     try:
                         # Handle potential 'Z' suffix and other variants
-                        clean_ts = last_change_str.replace('Z', '+00:00')
-                        
+                        clean_ts = last_change_str.replace("Z", "+00:00")
+
                         # Normalize microsecond precision to 6 digits if a dot is present
-                        if '.' in clean_ts:
-                            base_part, rest = clean_ts.split('.', 1)
+                        if "." in clean_ts:
+                            base_part, rest = clean_ts.split(".", 1)
                             # rest might be '64937+00:00' or '64937'
                             import re
-                            match = re.search(r'^(\d+)(.*)$', rest)
+
+                            match = re.search(r"^(\d+)(.*)$", rest)
                             if match:
                                 micros = match.group(1)
                                 tz_part = match.group(2)
                                 micros = (micros + "000000")[:6]
                                 clean_ts = f"{base_part}.{micros}{tz_part}"
-                                
-                        last_change = datetime.fromisoformat(clean_ts).replace(tzinfo=None)
+
+                        last_change = datetime.fromisoformat(clean_ts).replace(
+                            tzinfo=None
+                        )
                     except Exception as e:
-                        if frame_count % 100 == 0: # Only print occasionally to avoid flood
-                            print(f"[SignalCycle] Warning: Falling back for {last_change_str}: {e}")
+                        if (
+                            frame_count % 100 == 0
+                        ):  # Only print occasionally to avoid flood
+                            print(
+                                f"[SignalCycle] Warning: Falling back for {last_change_str}: {e}"
+                            )
                         try:
                             # Fallback to a simpler parse if possible
-                            last_change = datetime.strptime(last_change_str.split('.')[0], "%Y-%m-%dT%H:%M:%S")
+                            last_change = datetime.strptime(
+                                last_change_str.split(".")[0], "%Y-%m-%dT%H:%M:%S"
+                            )
                         except:
                             last_change = now - timedelta(seconds=green + 1)
-                
+
                 elapsed = (now - last_change).total_seconds()
-                current_status = sig.get('status', 'GREEN')
+                current_status = sig.get("status", "GREEN")
                 new_status = current_status
-                
+
                 # Logic for cycle: GREEN -> YELLOW -> RED -> GREEN
-                if current_status == 'GREEN' and elapsed >= green:
-                    new_status = 'YELLOW'
-                elif current_status == 'YELLOW' and elapsed >= yellow:
-                    new_status = 'RED'
-                elif current_status == 'RED' and elapsed >= red:
-                    new_status = 'GREEN'
-                
+                if current_status == "GREEN" and elapsed >= green:
+                    new_status = "YELLOW"
+                elif current_status == "YELLOW" and elapsed >= yellow:
+                    new_status = "RED"
+                elif current_status == "RED" and elapsed >= red:
+                    new_status = "GREEN"
+
                 if new_status != current_status:
-                    db.update_signal(sig['id'], {
-                        'status': new_status,
-                        'last_cycle_change': now.isoformat()
-                    })
-                    
-                    print(f"[SignalCycle] Signal {sig['id']}: {current_status} -> {new_status}")
-                    
+                    db.update_signal(
+                        sig["id"],
+                        {"status": new_status, "last_cycle_change": now.isoformat()},
+                    )
+
+                    print(
+                        f"[SignalCycle] Signal {sig['id']}: {current_status} -> {new_status}"
+                    )
+
                     # Broadcast status change
-                    await manager.broadcast({
-                        "type": "signal_updated",
-                        "data": {"id": sig['id'], "status": new_status, "last_cycle_change": now.isoformat()}
-                    })
-                    
+                    await manager.broadcast(
+                        {
+                            "type": "signal_updated",
+                            "data": {
+                                "id": sig["id"],
+                                "status": new_status,
+                                "last_cycle_change": now.isoformat(),
+                            },
+                        }
+                    )
+
                     # Trigger hardware output
                     if hw_output:
-                        hw_output.send_signal_status(sig['id'], new_status, sig.get('esp32_url'))
-        
+                        hw_output.send_signal_status(
+                            sig["id"], new_status, sig.get("esp32_url")
+                        )
+
         except asyncio.CancelledError:
             print("[SignalCycle] Task cancelled")
             break
@@ -531,38 +603,41 @@ async def manage_signal_cycles():
 
 # ==================== FastAPI App ====================
 
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup and shutdown events."""
     global health_check_task, db, hw_output
-    
+
     # Initialize database based on config mode
-    db_mode = db_config.get('mode', 'sqlite')
+    db_mode = db_config.get("mode", "sqlite")
     print(f"[Server] Database mode: {db_mode}")
-    
+
     # Initialize hardware output
-    hw_config = config.get('hardware', {'output_mode': 'mock'})
+    hw_config = config.get("hardware", {"output_mode": "mock"})
     hw_output = create_hardware_output(hw_config)
-    print(f"[Server] Hardware output initialized (mode: {hw_config.get('output_mode')})")
-    
-    if db_mode == 'sqlite':
+    print(
+        f"[Server] Hardware output initialized (mode: {hw_config.get('output_mode')})"
+    )
+
+    if db_mode == "sqlite":
         init_sqlite_db()
-        db = SQLiteDatabase(db_path=db_config.get('sqlite_path', DATABASE_PATH))
+        db = SQLiteDatabase(db_path=db_config.get("sqlite_path", DATABASE_PATH))
     else:
         # Supabase mode - tables should already exist via migration SQL
         db = create_database(db_config)
         print("[Server] Connected to Supabase database")
-    
+
     # Start camera health check background task
     health_check_task = asyncio.create_task(check_camera_health())
     print("[Server] Camera health check started (every 30s)")
-    
+
     # Start signal cycle management task
     asyncio.create_task(manage_signal_cycles())
     print("[Server] Signal cycle management started")
-    
+
     yield
-    
+
     # Cleanup on shutdown
     if health_check_task:
         health_check_task.cancel()
@@ -571,10 +646,12 @@ async def lifespan(app: FastAPI):
         except asyncio.CancelledError:
             pass
 
+
 app = FastAPI(title="SAIR Dashboard API", lifespan=lifespan)
 
 
 # ==================== Camera Endpoints ====================
+
 
 @app.get("/api/cameras")
 async def get_cameras():
@@ -599,38 +676,36 @@ async def create_camera(camera: CameraCreate):
     existing = db.get_camera(camera.id)
     if existing:
         raise HTTPException(status_code=400, detail="Camera ID already exists")
-    
+
     success = db.add_camera(camera.model_dump())
     if not success:
         raise HTTPException(status_code=500, detail="Failed to add camera")
-    
+
     # Broadcast to WebSocket clients
-    await manager.broadcast({
-        "type": "camera_added",
-        "data": camera.model_dump()
-    })
-    
+    await manager.broadcast({"type": "camera_added", "data": camera.model_dump()})
+
     return {"status": "success", "id": camera.id}
 
 
 @app.put("/api/cameras/{camera_id}")
 async def update_camera(camera_id: str, updates: CameraUpdate):
     """Update an existing camera."""
-    update_data = {k: v for k, v in updates.model_dump(exclude_unset=True).items() if v is not None}
-    
+    update_data = {
+        k: v for k, v in updates.model_dump(exclude_unset=True).items() if v is not None
+    }
+
     if not update_data:
         return {"status": "no changes"}
-    
+
     success = db.update_camera(camera_id, update_data)
     if not success:
         raise HTTPException(status_code=404, detail="Camera not found")
-    
+
     # Broadcast update
-    await manager.broadcast({
-        "type": "camera_updated",
-        "data": {"id": camera_id, **update_data}
-    })
-    
+    await manager.broadcast(
+        {"type": "camera_updated", "data": {"id": camera_id, **update_data}}
+    )
+
     return {"status": "success"}
 
 
@@ -640,13 +715,10 @@ async def delete_camera(camera_id: str):
     success = db.delete_camera(camera_id)
     if not success:
         raise HTTPException(status_code=404, detail="Camera not found")
-    
+
     # Broadcast deletion
-    await manager.broadcast({
-        "type": "camera_deleted",
-        "data": {"id": camera_id}
-    })
-    
+    await manager.broadcast({"type": "camera_deleted", "data": {"id": camera_id}})
+
     return {"status": "success"}
 
 
@@ -654,11 +726,7 @@ async def delete_camera(camera_id: str):
 async def validate_stream(body: StreamValidation):
     """Validate a stream URL without creating a camera."""
     is_valid, message = validate_stream_url(body.url, timeout=5)
-    return {
-        "valid": is_valid,
-        "message": message,
-        "url": body.url
-    }
+    return {"valid": is_valid, "message": message, "url": body.url}
 
 
 @app.get("/api/cameras/{camera_id}/health")
@@ -667,60 +735,63 @@ async def check_camera_health_manual(camera_id: str):
     camera = db.get_camera(camera_id)
     if not camera:
         raise HTTPException(status_code=404, detail="Camera not found")
-    
-    stream_url = camera.get('stream_url') if isinstance(camera, dict) else camera['stream_url']
-    current_status = camera.get('status') if isinstance(camera, dict) else camera['status']
-    
+
+    stream_url = (
+        camera.get("stream_url") if isinstance(camera, dict) else camera["stream_url"]
+    )
+    current_status = (
+        camera.get("status") if isinstance(camera, dict) else camera["status"]
+    )
+
     # Validate the stream
     is_valid, message = validate_stream_url(stream_url, timeout=5)
-    new_status = 'online' if is_valid else 'offline'
-    
+    new_status = "online" if is_valid else "offline"
+
     # Update status if changed
     if new_status != current_status:
-        db.update_camera(camera_id, {'status': new_status})
-        
+        db.update_camera(camera_id, {"status": new_status})
+
         # Broadcast status change
-        await manager.broadcast({
-            "type": "camera_updated",
-            "data": {"id": camera_id, "status": new_status}
-        })
-    
+        await manager.broadcast(
+            {"type": "camera_updated", "data": {"id": camera_id, "status": new_status}}
+        )
+
     return {
         "id": camera_id,
         "status": new_status,
         "message": message,
-        "checked_at": datetime.now().isoformat()
+        "checked_at": datetime.now().isoformat(),
     }
 
 
 def generate_camera_stream_sync(stream_url: str, enable_detection: bool = True):
     """Synchronous generator that yields JPEG frames for MJPEG streaming.
-    
+
     Args:
         stream_url: RTSP or video URL to stream from
         enable_detection: If True and detector is available, run AI detection on frames
     """
     global vehicle_detector
-    
+
     if not stream_url:
         return
-    
+
     cap = cv2.VideoCapture(stream_url)
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-    
+
     if not cap.isOpened():
         print(f"[Stream] Failed to open: {stream_url}")
         return
 
     print(f"[Stream] Opened stream: {stream_url}")
-    
+
     # Check if AI detection is available
     use_ai = enable_detection and vehicle_detector is not None
     if use_ai:
         print(f"[Stream] AI detection ENABLED for {stream_url}")
     else:
         print(f"[Stream] AI detection disabled or not available for {stream_url}")
-    
+
     try:
         frame_count = 0
         detection_count = 0
@@ -728,9 +799,11 @@ def generate_camera_stream_sync(stream_url: str, enable_detection: bool = True):
             start_time = time.time()
             success, frame = cap.read()
             read_time = time.time() - start_time
-            
+
             if not success:
-                print(f"[Stream] Lost connection to {stream_url}, attempting reconnect...")
+                print(
+                    f"[Stream] Lost connection to {stream_url}, attempting reconnect..."
+                )
                 cap.release()
                 time.sleep(0.5)
                 # Use 127.0.0.1 for local RTSP to be more robust
@@ -741,7 +814,7 @@ def generate_camera_stream_sync(stream_url: str, enable_detection: bool = True):
                     print(f"[Stream] Reconnect failed for {final_url}")
                     break
                 continue
-            
+
             # Run AI detection if enabled
             ai_time = 0
             if use_ai:
@@ -751,39 +824,60 @@ def generate_camera_stream_sync(stream_url: str, enable_detection: bool = True):
                     frame, detections = vehicle_detector.detect_and_annotate(
                         frame,
                         color=(0, 255, 0),  # Green boxes
-                        thickness=2
+                        thickness=2,
                     )
                     ai_time = time.time() - ai_start
                     detection_count += len(detections)
-                    
+
                     # Add detection info overlay
-                    cv2.putText(frame, f"Vehicles: {len(detections)}", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
-                    cv2.putText(frame, "AI: ON", (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+                    cv2.putText(
+                        frame,
+                        f"Vehicles: {len(detections)}",
+                        (10, 30),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.7,
+                        (0, 255, 255),
+                        2,
+                    )
+                    cv2.putText(
+                        frame,
+                        "AI: ON",
+                        (10, 60),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.6,
+                        (0, 255, 0),
+                        2,
+                    )
                 except Exception as e:
                     if frame_count % 30 == 0:
                         print(f"[Stream] Detection error: {e}")
-            
+
             # Encode frame to JPEG
             encode_start = time.time()
-            ret, buffer = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 60]) # Lower quality for speed
+            ret, buffer = cv2.imencode(
+                ".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 60]
+            )  # Lower quality for speed
             encode_time = time.time() - encode_start
-            
+
             if not ret:
                 continue
-                
+
             frame_bytes = buffer.tobytes()
-            yield (b'--frame\r\n'
-                   b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
-            
+            yield (
+                b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame_bytes + b"\r\n"
+            )
+
             frame_count += 1
             if frame_count % 30 == 0:
                 total_latency = time.time() - start_time
                 fps = 1.0 / total_latency if total_latency > 0 else 0
-                print(f"[Stream] {stream_url}: Frame {frame_count} | Read: {read_time:.3f}s | AI: {ai_time:.3f}s | Encode: {encode_time:.3f}s | Total: {total_latency:.3f}s ({fps:.1f} FPS)")
-            
+                print(
+                    f"[Stream] {stream_url}: Frame {frame_count} | Read: {read_time:.3f}s | AI: {ai_time:.3f}s | Encode: {encode_time:.3f}s | Total: {total_latency:.3f}s ({fps:.1f} FPS)"
+                )
+
             # Dynamic sleep to maintain target frame rate, accounting for processing time
             # Aim for ~15 FPS max on CPU to avoid overheating/stalling
-            target_delay = 0.066 # ~15 FPS
+            target_delay = 0.066  # ~15 FPS
             actual_delay = max(0.001, target_delay - (time.time() - start_time))
             time.sleep(actual_delay)
     except GeneratorExit:
@@ -800,9 +894,9 @@ async def generate_buffered_stream(camera_id: str):
     # Ensure lock exists
     if camera_id not in frame_locks:
         frame_locks[camera_id] = threading.Lock()
-    
+
     print(f"[Stream] Starting buffered stream for {camera_id}")
-    
+
     while True:
         try:
             # Get latest frame from buffer
@@ -812,14 +906,15 @@ async def generate_buffered_stream(camera_id: str):
                     await asyncio.sleep(0.1)
                     continue
                 frame_bytes = frame_buffer[camera_id]
-            
+
             # Yield as MJPEG
-            yield (b'--frame\r\n'
-                   b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
-            
+            yield (
+                b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame_bytes + b"\r\n"
+            )
+
             # Control frame rate (~15 FPS for buffered streams)
             await asyncio.sleep(0.066)
-            
+
         except Exception as e:
             print(f"[Stream] Error in buffered stream {camera_id}: {e}")
             break
@@ -834,17 +929,17 @@ async def upload_frame(camera_id: str, file: UploadFile = File(...)):
     try:
         # Read frame data
         frame_data = await file.read()
-        
+
         # Ensure lock exists
         if camera_id not in frame_locks:
             frame_locks[camera_id] = threading.Lock()
-        
+
         # Store in buffer
         with frame_locks[camera_id]:
             frame_buffer[camera_id] = frame_data
-        
+
         return {"status": "success", "camera_id": camera_id, "size": len(frame_data)}
-        
+
     except Exception as e:
         print(f"[Frame Upload] Error for {camera_id}: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -856,69 +951,74 @@ async def get_camera_stream_proxy(camera_id: str):
     camera = db.get_camera(camera_id)
     if not camera:
         raise HTTPException(status_code=404, detail="Camera not found")
-        
-    stream_url = camera.get('stream_url') if isinstance(camera, dict) else camera['stream_url']
-    
+
+    stream_url = (
+        camera.get("stream_url") if isinstance(camera, dict) else camera["stream_url"]
+    )
+
     # Priority 1: Check if camera has buffered frames (detection engine streaming)
     if camera_id in frame_buffer:
         print(f"[Stream] Using buffered stream for {camera_id}")
         return StreamingResponse(
             generate_buffered_stream(camera_id),
-            media_type="multipart/x-mixed-replace; boundary=frame"
+            media_type="multipart/x-mixed-replace; boundary=frame",
         )
-    
+
     # Priority 2: Fall back to OpenCV proxy for RTSP/HTTP sources
     if not stream_url:
-        raise HTTPException(status_code=400, detail="Camera has no stream URL and no buffered frames")
-        
+        raise HTTPException(
+            status_code=400, detail="Camera has no stream URL and no buffered frames"
+        )
+
     print(f"[Stream] Using OpenCV proxy for {camera_id}: {stream_url}")
     return StreamingResponse(
         generate_camera_stream_sync(stream_url),
-        media_type="multipart/x-mixed-replace; boundary=frame"
+        media_type="multipart/x-mixed-replace; boundary=frame",
     )
 
 
 # ==================== Incident Endpoints ====================
+
 
 @app.get("/api/incidents")
 async def get_incidents(
     limit: int = Query(default=50, ge=1, le=500),
     status: Optional[str] = None,
     start_date: Optional[str] = None,
-    end_date: Optional[str] = None
+    end_date: Optional[str] = None,
 ):
     """Get incidents with optional filtering."""
     # Use database abstraction
     all_incidents = db.get_incidents(limit=limit)
-    
+
     # Apply filters in memory
     incidents = []
     for inc in all_incidents:
         row = row_to_dict(inc)
-        
+
         # Filter by status if provided
-        if status and row.get('status') != status:
+        if status and row.get("status") != status:
             continue
-        
+
         # Filter by date range if provided
         if start_date:
-            inc_timestamp = row.get('timestamp', '')
+            inc_timestamp = row.get("timestamp", "")
             if inc_timestamp < start_date:
                 continue
         if end_date:
-            inc_timestamp = row.get('timestamp', '')
+            inc_timestamp = row.get("timestamp", "")
             if inc_timestamp > end_date:
                 continue
-        
+
         # Parse metadata JSON if string
-        if row.get('metadata') and isinstance(row['metadata'], str):
+        if row.get("metadata") and isinstance(row["metadata"], str):
             try:
-                row['metadata'] = json.loads(row['metadata'])
+                row["metadata"] = json.loads(row["metadata"])
             except json.JSONDecodeError:
                 pass
-        
+
         incidents.append(row)
-    
+
     return incidents
 
 
@@ -928,17 +1028,15 @@ async def resolve_incident(incident_id: int):
     success = db.resolve_incident(incident_id)
     if not success:
         raise HTTPException(status_code=404, detail="Incident not found")
-    
+
     # Broadcast resolution
-    await manager.broadcast({
-        "type": "incident_resolved",
-        "data": {"id": incident_id}
-    })
-    
+    await manager.broadcast({"type": "incident_resolved", "data": {"id": incident_id}})
+
     return {"status": "success"}
 
 
 # ==================== Settings Endpoints ====================
+
 
 @app.get("/api/settings")
 async def get_settings():
@@ -949,28 +1047,31 @@ async def get_settings():
         "soundAlerts": True,
         "aiSensitivity": 75,
         "autoArchive": True,
-        "darkMode": True
+        "darkMode": True,
     }
-    
+
     # Get settings from database and merge with defaults
     stored_settings = db.get_settings()
     defaults.update(stored_settings)
-    
+
     return defaults
 
 
 @app.put("/api/settings")
 async def update_settings(updates: SettingsUpdate):
     """Update settings."""
-    update_data = {k: v for k, v in updates.model_dump(exclude_unset=True).items() if v is not None}
-    
+    update_data = {
+        k: v for k, v in updates.model_dump(exclude_unset=True).items() if v is not None
+    }
+
     if update_data:
         db.update_settings(update_data)
-    
+
     return {"status": "success"}
 
 
 # ==================== Signal Endpoints ====================
+
 
 @app.get("/api/signals")
 async def get_signals():
@@ -994,41 +1095,39 @@ async def create_signal(signal: SignalCreate):
     existing = db.get_signal(signal.id)
     if existing:
         raise HTTPException(status_code=400, detail="Signal ID already exists")
-    
+
     signal_dict = signal.model_dump()
-    signal_dict['last_cycle_change'] = datetime.now().isoformat()
+    signal_dict["last_cycle_change"] = datetime.now().isoformat()
     success = db.add_signal(signal_dict)
-    
+
     if not success:
         raise HTTPException(status_code=500, detail="Failed to add signal")
-    
+
     # Broadcast to WebSocket clients
-    await manager.broadcast({
-        "type": "signal_added",
-        "data": signal_dict
-    })
-    
+    await manager.broadcast({"type": "signal_added", "data": signal_dict})
+
     return {"status": "success", "id": signal.id}
 
 
 @app.put("/api/signals/{signal_id}")
 async def update_signal(signal_id: str, updates: SignalUpdate):
     """Update an existing signal."""
-    update_data = {k: v for k, v in updates.model_dump(exclude_unset=True).items() if v is not None}
-    
+    update_data = {
+        k: v for k, v in updates.model_dump(exclude_unset=True).items() if v is not None
+    }
+
     if not update_data:
         return {"status": "no changes"}
-    
+
     success = db.update_signal(signal_id, update_data)
     if not success:
         raise HTTPException(status_code=404, detail="Signal not found")
-    
+
     # Broadcast update
-    await manager.broadcast({
-        "type": "signal_updated",
-        "data": {"id": signal_id, **update_data}
-    })
-    
+    await manager.broadcast(
+        {"type": "signal_updated", "data": {"id": signal_id, **update_data}}
+    )
+
     return {"status": "success"}
 
 
@@ -1036,28 +1135,27 @@ async def update_signal(signal_id: str, updates: SignalUpdate):
 async def set_signal_status(signal_id: str, updates: Dict[str, Any]):
     """Manually set signal status (color and mode)."""
     # This endpoint specifically handles overrides
-    status = updates.get('status')
-    mode = updates.get('mode') # 'AUTO' or 'MANUAL'
-    
+    status = updates.get("status")
+    mode = updates.get("mode")  # 'AUTO' or 'MANUAL'
+
     update_data = {}
     if status is not None:
-        update_data['status'] = status
+        update_data["status"] = status
     if mode is not None:
-        update_data['mode'] = mode
-        
+        update_data["mode"] = mode
+
     if not update_data:
         raise HTTPException(status_code=400, detail="Status or mode required")
-        
+
     success = db.update_signal(signal_id, update_data)
     if not success:
         raise HTTPException(status_code=404, detail="Signal not found")
-        
+
     # Broadcast update
-    await manager.broadcast({
-        "type": "signal_updated",
-        "data": {"id": signal_id, **update_data}
-    })
-    
+    await manager.broadcast(
+        {"type": "signal_updated", "data": {"id": signal_id, **update_data}}
+    )
+
     return {"status": "success"}
 
 
@@ -1067,17 +1165,81 @@ async def delete_signal(signal_id: str):
     success = db.delete_signal(signal_id)
     if not success:
         raise HTTPException(status_code=404, detail="Signal not found")
-    
+
     # Broadcast deletion
-    await manager.broadcast({
-        "type": "signal_deleted",
-        "data": {"id": signal_id}
-    })
-    
+    await manager.broadcast({"type": "signal_deleted", "data": {"id": signal_id}})
+
     return {"status": "success"}
 
 
+# ==================== Batch Signal Control ====================
+
+
+@app.post("/api/signals/all/status")
+async def set_all_signals_status(updates: Dict[str, Any]):
+    """Set all signals to a specific status (MANUAL mode)."""
+    status = updates.get("status")
+    if status not in ["RED", "YELLOW", "GREEN"]:
+        raise HTTPException(
+            status_code=400, detail="Status must be RED, YELLOW, or GREEN"
+        )
+
+    signals = db.get_signals()
+    updated_count = 0
+
+    for signal in signals:
+        signal_id = signal["id"] if isinstance(signal, dict) else signal.id
+        update_data = {"status": status, "mode": "MANUAL"}
+        success = db.update_signal(signal_id, update_data)
+        if success:
+            updated_count += 1
+            await manager.broadcast(
+                {
+                    "type": "signal_updated",
+                    "data": {"id": signal_id, "status": status, "mode": "MANUAL"},
+                }
+            )
+
+    await manager.broadcast(
+        {
+            "type": "batch_signal_update",
+            "data": {"action": "all_status", "status": status, "count": updated_count},
+        }
+    )
+
+    print(f"[Signals] Set all {updated_count} signals to {status} (MANUAL)")
+    return {"status": "success", "count": updated_count, "signal_status": status}
+
+
+@app.post("/api/signals/all/auto")
+async def set_all_signals_auto():
+    """Return all signals to AUTO mode."""
+    signals = db.get_signals()
+    updated_count = 0
+
+    for signal in signals:
+        signal_id = signal["id"] if isinstance(signal, dict) else signal.id
+        update_data = {"mode": "AUTO"}
+        success = db.update_signal(signal_id, update_data)
+        if success:
+            updated_count += 1
+            await manager.broadcast(
+                {"type": "signal_updated", "data": {"id": signal_id, "mode": "AUTO"}}
+            )
+
+    await manager.broadcast(
+        {
+            "type": "batch_signal_update",
+            "data": {"action": "all_auto", "count": updated_count},
+        }
+    )
+
+    print(f"[Signals] Returned all {updated_count} signals to AUTO mode")
+    return {"status": "success", "count": updated_count}
+
+
 # ==================== Analytics Endpoints ====================
+
 
 @app.get("/api/analytics")
 async def get_analytics():
@@ -1085,48 +1247,69 @@ async def get_analytics():
     # Get data using database abstraction
     cameras = db.get_cameras()
     incidents = db.get_incidents(limit=1000)  # Get more for accurate stats
-    
+
     total_cameras = len(cameras)
-    online_cameras = sum(1 for c in cameras if (c.get('status') if isinstance(c, dict) else c['status']) == 'online')
-    
+    online_cameras = sum(
+        1
+        for c in cameras
+        if (c.get("status") if isinstance(c, dict) else c["status"]) == "online"
+    )
+
     total_incidents = len(incidents)
-    active_incidents = sum(1 for i in incidents if (i.get('status') if isinstance(i, dict) else i['status']) == 'active')
+    active_incidents = sum(
+        1
+        for i in incidents
+        if (i.get("status") if isinstance(i, dict) else i["status"]) == "active"
+    )
     resolved_incidents = total_incidents - active_incidents
-    
+
     # Severity breakdown
     severity_breakdown = {}
     for i in incidents:
-        severity = i.get('severity') if isinstance(i, dict) else i['severity']
+        severity = i.get("severity") if isinstance(i, dict) else i["severity"]
         severity_breakdown[severity] = severity_breakdown.get(severity, 0) + 1
-    
+
     # Type breakdown
     type_breakdown = {}
     for i in incidents:
-        inc_type = i.get('incident_type') if isinstance(i, dict) else i['incident_type']
+        inc_type = i.get("incident_type") if isinstance(i, dict) else i["incident_type"]
         type_breakdown[inc_type] = type_breakdown.get(inc_type, 0) + 1
-    
+
     # Calculate average response time from resolved incidents
     avg_response_time = None
-    resolved_with_time = [i for i in incidents 
-                         if ((i.get('status') if isinstance(i, dict) else i['status']) == 'resolved' 
-                         and (i.get('resolved_at') if isinstance(i, dict) else i.get('resolved_at')))]
-    
+    resolved_with_time = [
+        i
+        for i in incidents
+        if (
+            (i.get("status") if isinstance(i, dict) else i["status"]) == "resolved"
+            and (i.get("resolved_at") if isinstance(i, dict) else i.get("resolved_at"))
+        )
+    ]
+
     if resolved_with_time:
         total_seconds = 0
         valid_count = 0
         for inc in resolved_with_time:
             try:
-                ts_str = inc.get('timestamp') if isinstance(inc, dict) else inc['timestamp']
-                resolved_str = inc.get('resolved_at') if isinstance(inc, dict) else inc['resolved_at']
-                ts = datetime.fromisoformat(str(ts_str).replace('Z', '+00:00'))
-                resolved = datetime.fromisoformat(str(resolved_str).replace('Z', '+00:00'))
+                ts_str = (
+                    inc.get("timestamp") if isinstance(inc, dict) else inc["timestamp"]
+                )
+                resolved_str = (
+                    inc.get("resolved_at")
+                    if isinstance(inc, dict)
+                    else inc["resolved_at"]
+                )
+                ts = datetime.fromisoformat(str(ts_str).replace("Z", "+00:00"))
+                resolved = datetime.fromisoformat(
+                    str(resolved_str).replace("Z", "+00:00")
+                )
                 diff = (resolved - ts).total_seconds()
                 if diff > 0:
                     total_seconds += diff
                     valid_count += 1
             except (ValueError, TypeError):
                 continue
-        
+
         if valid_count > 0:
             avg_seconds = total_seconds / valid_count
             if avg_seconds < 60:
@@ -1139,10 +1322,10 @@ async def get_analytics():
                 hours = int(avg_seconds // 3600)
                 mins = int((avg_seconds % 3600) // 60)
                 avg_response_time = f"{hours}h {mins}m"
-    
+
     # AI Accuracy: For now, return null
     ai_accuracy = None
-    
+
     return {
         "totalIncidents": total_incidents,
         "activeIncidents": active_incidents,
@@ -1152,7 +1335,7 @@ async def get_analytics():
         "severityBreakdown": severity_breakdown,
         "typeBreakdown": type_breakdown,
         "avgResponseTime": avg_response_time or "N/A",
-        "aiAccuracy": ai_accuracy
+        "aiAccuracy": ai_accuracy,
     }
 
 
@@ -1161,25 +1344,31 @@ async def get_hourly_traffic(camera_id: Optional[str] = None):
     """Get hourly traffic statistics."""
     # Use database abstraction
     stats = db.get_traffic_stats(camera_id=camera_id, hours=24)
-    
+
     if not stats:
         # Return sample data if no real data exists yet
         now = datetime.now()
         return [
-            {"time": (now - timedelta(hours=i)).strftime("%H:00"), "vehicles": 0, "avgSpeed": 0}
+            {
+                "time": (now - timedelta(hours=i)).strftime("%H:00"),
+                "vehicles": 0,
+                "avgSpeed": 0,
+            }
             for i in range(7, -1, -1)
         ]
-    
+
     # Transform to expected format
     result = []
     for s in reversed(stats):
         row = row_to_dict(s)
-        result.append({
-            "time": row.get('timestamp', ''),
-            "vehicles": row.get('vehicle_count', 0),
-            "avgSpeed": row.get('avg_speed', 0)
-        })
-    
+        result.append(
+            {
+                "time": row.get("timestamp", ""),
+                "vehicles": row.get("vehicle_count", 0),
+                "avgSpeed": row.get("avg_speed", 0),
+            }
+        )
+
     return result
 
 
@@ -1187,29 +1376,70 @@ async def get_hourly_traffic(camera_id: Optional[str] = None):
 async def record_traffic(record: TrafficRecord):
     """Record traffic stats from the detection engine."""
     timestamp = record.timestamp or datetime.now().isoformat()
-    
+
     # Use database abstraction
     db.log_traffic_stats(
         camera_id=record.camera_id,
         vehicle_count=record.vehicle_count,
-        avg_speed=record.avg_speed
+        avg_speed=record.avg_speed,
     )
-    
+
     # Broadcast to WebSocket clients
-    await manager.broadcast({
-        "type": "traffic_update",
-        "data": {
-            "camera_id": record.camera_id,
-            "vehicle_count": record.vehicle_count,
-            "avg_speed": record.avg_speed,
-            "timestamp": timestamp
+    await manager.broadcast(
+        {
+            "type": "traffic_update",
+            "data": {
+                "camera_id": record.camera_id,
+                "vehicle_count": record.vehicle_count,
+                "avg_speed": record.avg_speed,
+                "timestamp": timestamp,
+            },
         }
-    })
-    
+    )
+
     return {"status": "success", "timestamp": timestamp}
 
 
-# ==================== Status Endpoints ====================
+# ==================== Emergency Response Endpoints ====================
+
+import uuid
+import random
+
+
+@app.post("/api/emergency/test")
+async def trigger_test_emergency():
+    """Trigger a test emergency dispatch notification for demo purposes."""
+    dispatch_id = str(uuid.uuid4())[:8].upper()
+
+    cameras = db.get_cameras()
+    camera = None
+    if cameras:
+        camera = row_to_dict(random.choice(cameras))
+
+    test_dispatch = {
+        "id": f"EMR-{dispatch_id}",
+        "incidentId": f"INC-{random.randint(100, 999)}",
+        "incidentType": "Accident",
+        "cameraId": camera.get("id", "CAM-001") if camera else "CAM-001",
+        "cameraName": camera.get("name", "Highway Camera 1")
+        if camera
+        else "Highway Camera 1",
+        "location": camera.get("location", "Main Highway")
+        if camera
+        else "Main Highway",
+        "dispatchType": "Ambulance",
+        "status": "Dispatched",
+        "estimatedArrivalMinutes": random.randint(5, 12),
+        "timestamp": datetime.now().isoformat(),
+        "notes": "Test emergency dispatch - Ambulance drivers shall be able to reduce response times by reaching accident sites more quickly.",
+    }
+
+    await manager.broadcast({"type": "emergency_dispatched", "data": test_dispatch})
+
+    print(f"[Emergency] Test dispatch triggered: {test_dispatch['id']}")
+
+    return {"status": "success", "dispatch": test_dispatch}
+
 
 @app.get("/api/status")
 async def get_status():
@@ -1217,11 +1447,13 @@ async def get_status():
     # Use database abstraction
     cameras = db.get_cameras()
     incidents = db.get_incidents(limit=100)
-    
-    online_cameras = sum(1 for c in cameras if row_to_dict(c).get('status') == 'online')
+
+    online_cameras = sum(1 for c in cameras if row_to_dict(c).get("status") == "online")
     total_cameras = len(cameras)
-    active_incidents = sum(1 for i in incidents if row_to_dict(i).get('status') == 'active')
-    
+    active_incidents = sum(
+        1 for i in incidents if row_to_dict(i).get("status") == "active"
+    )
+
     return {
         "status": "operational",
         "onlineCameras": online_cameras,
@@ -1229,7 +1461,7 @@ async def get_status():
         "activeIncidents": active_incidents,
         "wsConnections": len(manager.active_connections),
         "uptime": "running",
-        "timestamp": datetime.now().isoformat()
+        "timestamp": datetime.now().isoformat(),
     }
 
 
@@ -1241,6 +1473,7 @@ async def health_check():
 
 # ==================== WebSocket Endpoint ====================
 
+
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     """WebSocket for real-time updates."""
@@ -1249,7 +1482,7 @@ async def websocket_endpoint(websocket: WebSocket):
         while True:
             data = await websocket.receive_text()
             message = json.loads(data)
-            
+
             # Handle ping/pong for keepalive
             if message.get("type") == "ping":
                 await websocket.send_text(json.dumps({"type": "pong"}))
@@ -1264,25 +1497,31 @@ async def websocket_endpoint(websocket: WebSocket):
 
 # Serve React app's static files
 if os.path.exists(STATIC_DIR):
-    app.mount("/assets", StaticFiles(directory=os.path.join(STATIC_DIR, "assets")), name="assets")
-    
+    app.mount(
+        "/assets",
+        StaticFiles(directory=os.path.join(STATIC_DIR, "assets")),
+        name="assets",
+    )
+
     @app.get("/{full_path:path}")
     async def serve_spa(full_path: str):
         """Serve React SPA - serve file if exists, else return index.html."""
         # API routes are handled above, so this is for React routes
         if full_path.startswith("api/"):
             raise HTTPException(status_code=404, detail="API route not found")
-        
+
         # Check if requested file exists in STATIC_DIR (e.g., logo.png, favicon.ico)
         if full_path:
             file_path = os.path.join(STATIC_DIR, full_path)
             if os.path.isfile(file_path):
                 return FileResponse(file_path)
-        
+
         index_path = os.path.join(STATIC_DIR, "index.html")
         if os.path.exists(index_path):
             return FileResponse(index_path)
-        raise HTTPException(status_code=404, detail="Dashboard not built. Run 'npm run build' first.")
+        raise HTTPException(
+            status_code=404, detail="Dashboard not built. Run 'npm run build' first."
+        )
 
 
 # ==================== Main ====================
@@ -1294,11 +1533,5 @@ if __name__ == "__main__":
     print(f"Database: {DATABASE_PATH}")
     print(f"Static files: {STATIC_DIR}")
     print("=" * 50 + "\n")
-    
-    uvicorn.run(
-        "server:app",
-        host="0.0.0.0",
-        port=8081,
-        reload=True,
-        log_level="info"
-    )
+
+    uvicorn.run("server:app", host="0.0.0.0", port=8081, reload=True, log_level="info")

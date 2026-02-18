@@ -3,17 +3,20 @@ import React, { useState, useEffect } from 'react';
 import { Activity, AlertTriangle, Car, Video, CheckCircle, MoreHorizontal, ArrowRight } from 'lucide-react';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { StatCard } from '../components/StatCard';
+import { EmergencyPanel } from '../components/EmergencyPanel';
+import { SignalControlPanel } from '../components/SignalControlPanel';
 import { useNavigate } from 'react-router-dom';
 import { useCameras } from '../context/CameraContext';
 import { useIncidents } from '../context/IncidentContext';
 import { useSignals } from '../context/SignalContext';
 import { getHourlyTraffic, getAnalytics, TrafficData } from '../services/api';
 import { TrafficCone } from 'lucide-react';
+import { EmergencyDispatch } from '../types';
 
 export const Dashboard: React.FC = () => {
   const navigate = useNavigate();
   const { cameras } = useCameras();
-  const { incidents, activeIncidentsCount } = useIncidents();
+  const { incidents, activeIncidentsCount, emergencyDispatches, addEmergencyDispatch } = useIncidents();
   const { signals } = useSignals();
 
   const [trafficData, setTrafficData] = useState<TrafficData[]>([]);
@@ -213,6 +216,18 @@ export const Dashboard: React.FC = () => {
               ))
             )}
           </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="lg:col-span-1">
+          <EmergencyPanel 
+            dispatches={emergencyDispatches}
+            onNewDispatch={(dispatch: EmergencyDispatch) => addEmergencyDispatch(dispatch)}
+          />
+        </div>
+        <div className="lg:col-span-1">
+          <SignalControlPanel />
         </div>
       </div>
     </div>

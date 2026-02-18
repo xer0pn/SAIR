@@ -1,18 +1,61 @@
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, Video, AlertTriangle, Map, Menu, Bell, User, Settings, LogOut, BarChart3, Wifi, WifiOff } from 'lucide-react';
+import { LayoutDashboard, Video, AlertTriangle, Map, Menu, Bell, User, Settings, LogOut, BarChart3, Wifi, WifiOff, ChevronRight, Ambulance, Info, Siren, MapPin, Clock } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useIncidents } from '../context/IncidentContext';
+import { IncidentSeverity, EmergencyDispatchStatus } from '../types';
 import { toast } from 'react-toastify';
+import { getSeverityToastConfig, playAlertSound, showPushNotification, isNotificationEnabled } from '../utils/notifications';
+
+const getRelativeTime = (timestamp: string): string => {
+  const now = new Date().getTime();
+  const then = new Date(timestamp).getTime();
+  const diffMs = now - then;
+  const diffMins = Math.floor(diffMs / 60000);
+  const diffHours = Math.floor(diffMs / 3600000);
+  const diffDays = Math.floor(diffMs / 86400000);
+
+  if (diffMins < 1) return 'Just now';
+  if (diffMins < 60) return `${diffMins}m ago`;
+  if (diffHours < 24) return `${diffHours}h ago`;
+  return `${diffDays}d ago`;
+};
 
 export const Layout: React.FC = () => {
   const location = useLocation();
   const { logout, user } = useAuth();
-  const { activeIncidentsCount, isConnected, incidents } = useIncidents();
+  const { activeIncidentsCount, isConnected, incidents, emergencyDispatches } = useIncidents();
   const navigate = useNavigate();
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement>(null);
 
-  // Show toast for new incidents
+  const activeIncidents = incidents.filter(i => !i.resolved).slice(0, 5);
+  const activeEmergencyDispatches = emergencyDispatches.filter(
+    d => d.status !== EmergencyDispatchStatus.COMPLETED
+  ).slice(0, 3);
+
+  const getSeverityIcon = (severity: IncidentSeverity) => {
+    switch (severity) {
+      case IncidentSeverity.LOW: return <Info className="text-blue-400" />;
+      case IncidentSeverity.MEDIUM: return <AlertTriangle className="text-yellow-400" />;
+      case IncidentSeverity.HIGH: return <AlertTriangle className="text-orange-400" />;
+      case IncidentSeverity.CRITICAL: return <Siren className="text-red-400" />;
+      default: return <AlertTriangle className="text-yellow-400" />;
+    }
+  };
+
+  const getSeverityTitle = (severity: IncidentSeverity) => {
+    switch (severity) {
+      case IncidentSeverity.LOW: return 'Minor Incident Detected';
+      case IncidentSeverity.MEDIUM: return 'Incident Detected';
+      case IncidentSeverity.HIGH: return 'High Priority Incident';
+      case IncidentSeverity.CRITICAL: return 'CRITICAL INCIDENT';
+      default: return 'Incident Detected';
+    }
+  };
+
+  // Show toast for new incidents with severity-based styling
   useEffect(() => {
     const latestIncident = incidents[0];
     if (!latestIncident || latestIncident.resolved) return;
@@ -20,25 +63,103 @@ export const Layout: React.FC = () => {
     const incidentTime = new Date(latestIncident.timestamp).getTime();
     const now = Date.now();
     if (now - incidentTime < 5000) {
-      toast.warn(
+      if (!isNotificationEnabled()) return;
+
+      const severity = latestIncident.severity || IncidentSeverity.MEDIUM;
+      const config = getSeverityToastConfig(severity);
+      const toastFn = config.type === 'error' ? toast.error : config.type === 'info' ? toast.info : toast.warn;
+
+      toastFn(
         <div className="flex flex-col">
-          <span className="font-bold text-yellow-400">New Incident Detected!</span>
-          <span className="text-sm text-slate-200">{latestIncident.type} - {latestIncident.description}</span>
+          <div className="flex items-center gap-2 mb-1">
+            {severity === IncidentSeverity.CRITICAL && <Siren className="w-4 h-4 text-red-400 animate-pulse" />}
+            <span className={`font-bold ${config.iconColor}`}>{getSeverityTitle(severity)}</span>
+          </div>
+          <span className="text-sm text-slate-200">{latestIncident.type}</span>
+          <span className="text-xs text-slate-400 mt-1">{latestIncident.description}</span>
+          <div className="flex items-center gap-3 mt-2 text-xs text-slate-500">
+            <span className="flex items-center gap-1"><MapPin className="w-3 h-3" />{latestIncident.cameraId}</span>
+            <span className="flex items-center gap-1"><Clock className="w-3 h-3" />{getRelativeTime(latestIncident.timestamp)}</span>
+          </div>
         </div>,
         {
           position: "top-right",
-          autoClose: 5000,
+          autoClose: config.autoClose,
           hideProgressBar: false,
           closeOnClick: true,
           pauseOnHover: true,
           draggable: true,
           theme: "dark",
-          icon: <AlertTriangle className="text-yellow-400" />,
+          icon: getSeverityIcon(severity),
           toastId: latestIncident.id,
         }
       );
+
+      if (config.playSound) {
+        playAlertSound(severity);
+      }
+
+      if (config.pushNotification) {
+        showPushNotification(
+          `${getSeverityTitle(severity)} - ${latestIncident.type}`,
+          `${latestIncident.description} at ${latestIncident.cameraId}`,
+          { tag: `incident-${latestIncident.id}`, requireInteraction: true }
+        );
+      }
     }
   }, [incidents]);
+
+  // Show toast for new emergency dispatches
+  useEffect(() => {
+    const latestDispatch = emergencyDispatches[0];
+    if (!latestDispatch) return;
+
+    const dispatchTime = new Date(latestDispatch.timestamp).getTime();
+    const now = Date.now();
+    if (now - dispatchTime < 5000) {
+      toast.error(
+        <div className="flex flex-col">
+          <div className="flex items-center gap-2 mb-1">
+            <Ambulance className="w-4 h-4 text-red-400" />
+            <span className="font-bold text-red-400">EMERGENCY DISPATCH</span>
+          </div>
+          <span className="text-sm text-slate-200">{latestDispatch.dispatchType} dispatched to {latestDispatch.cameraName}</span>
+          <span className="text-xs text-slate-400 mt-1">ETA: {latestDispatch.estimatedArrivalMinutes} min • {latestDispatch.location}</span>
+        </div>,
+        {
+          position: "top-right",
+          autoClose: 8000,
+          hideProgressBar: false,
+          closeOnClick: true,
+          pauseOnHover: true,
+          draggable: true,
+          theme: "dark",
+          icon: <Ambulance className="text-red-400" />,
+          toastId: latestDispatch.id,
+        }
+      );
+    }
+  }, [emergencyDispatches]);
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+        setIsNotificationsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const getSeverityColor = (severity: IncidentSeverity) => {
+    const colors = {
+      [IncidentSeverity.LOW]: 'bg-slate-500/20 text-slate-400 border-slate-500/30',
+      [IncidentSeverity.MEDIUM]: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
+      [IncidentSeverity.HIGH]: 'bg-orange-500/20 text-orange-400 border-orange-500/30',
+      [IncidentSeverity.CRITICAL]: 'bg-red-500/20 text-red-400 border-red-500/30',
+    };
+    return colors[severity] || colors[IncidentSeverity.MEDIUM];
+  };
 
   const navItems = [
     { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
@@ -153,14 +274,122 @@ export const Layout: React.FC = () => {
           </div>
 
           <div className="flex items-center space-x-5">
-            <button className="relative p-3 bg-white/5 rounded-full hover:bg-white/10 border border-white/5 transition-all group">
-              <Bell className="w-5 h-5 text-slate-400 group-hover:text-yellow-400 transition-colors" />
-              {activeIncidentsCount > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1.5 bg-red-500 rounded-full flex items-center justify-center text-[10px] font-bold text-white border-2 border-[#050505]">
-                  {activeIncidentsCount}
-                </span>
+            <div className="relative" ref={dropdownRef}>
+              <button
+                onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
+                className="relative p-3 bg-white/5 rounded-full hover:bg-white/10 border border-white/5 transition-all group"
+                aria-expanded={isNotificationsOpen}
+              >
+                <Bell className={`w-5 h-5 transition-colors ${isNotificationsOpen ? 'text-yellow-400' : 'text-slate-400 group-hover:text-yellow-400'}`} />
+                {activeIncidentsCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1.5 bg-red-500 rounded-full flex items-center justify-center text-[10px] font-bold text-white border-2 border-[#050505] animate-pulse">
+                    {activeIncidentsCount}
+                  </span>
+                )}
+              </button>
+
+              {isNotificationsOpen && (
+                <div className="notification-dropdown absolute right-0 top-full mt-2 w-80 bg-black/90 backdrop-blur-xl rounded-2xl border border-white/10 shadow-2xl z-50 overflow-hidden">
+                  <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
+                    <h3 className="text-sm font-bold text-white">Notifications</h3>
+                    {(activeIncidentsCount > 0 || activeEmergencyDispatches.length > 0) && (
+                      <span className="px-2 py-0.5 bg-red-500/20 text-red-400 text-xs font-bold rounded-full border border-red-500/30">
+                        {activeIncidentsCount + activeEmergencyDispatches.length}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="max-h-80 overflow-y-auto">
+                    {activeEmergencyDispatches.length > 0 && (
+                      <div className="border-b border-white/10">
+                        <div className="px-4 py-2 bg-red-500/5">
+                          <span className="text-[10px] font-bold text-red-400 uppercase tracking-wider">Emergency Dispatches</span>
+                        </div>
+                        {activeEmergencyDispatches.map((dispatch) => (
+                          <button
+                            key={dispatch.id}
+                            onClick={() => {
+                              navigate('/');
+                              setIsNotificationsOpen(false);
+                            }}
+                            className="w-full px-4 py-3 flex items-start gap-3 hover:bg-white/5 transition-colors text-left border-b border-white/5 last:border-0"
+                          >
+                            <div className="mt-0.5 w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center gap-2 mb-1">
+                                <Ambulance className="w-3 h-3 text-red-400" />
+                                <span className="text-xs font-bold text-red-400 truncate">{dispatch.dispatchType} Dispatched</span>
+                              </div>
+                              <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                                <span>{dispatch.cameraName}</span>
+                                <span>•</span>
+                                <span>ETA: {dispatch.estimatedArrivalMinutes}m</span>
+                              </div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {activeIncidents.length > 0 && (
+                      <div>
+                        <div className="px-4 py-2 bg-yellow-500/5">
+                          <span className="text-[10px] font-bold text-yellow-400 uppercase tracking-wider">Active Incidents</span>
+                        </div>
+                        {activeIncidents.map((incident) => (
+                          <button
+                            key={incident.id}
+                            onClick={() => {
+                              navigate('/incidents');
+                              setIsNotificationsOpen(false);
+                            }}
+                            className="w-full px-4 py-3 flex items-start gap-3 hover:bg-white/5 transition-colors text-left border-b border-white/5 last:border-0"
+                          >
+                            <div className={`mt-0.5 w-2 h-2 rounded-full ${incident.severity === IncidentSeverity.CRITICAL ? 'bg-red-500' : incident.severity === IncidentSeverity.HIGH ? 'bg-orange-500' : 'bg-yellow-500'}`} />
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center gap-2 mb-1">
+                                <span className={`px-1.5 py-0.5 text-[9px] font-bold uppercase rounded border ${getSeverityColor(incident.severity)}`}>
+                                  {incident.severity}
+                                </span>
+                                <span className="text-xs font-medium text-white truncate">{incident.type}</span>
+                              </div>
+                              <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                                <span>{incident.cameraId}</span>
+                                <span>•</span>
+                                <span>{getRelativeTime(incident.timestamp)}</span>
+                              </div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {activeIncidents.length === 0 && activeEmergencyDispatches.length === 0 && (
+                      <div className="px-4 py-8 text-center">
+                        <div className="w-12 h-12 bg-green-500/10 rounded-full flex items-center justify-center mx-auto mb-3">
+                          <AlertTriangle className="w-6 h-6 text-green-400" />
+                        </div>
+                        <p className="text-sm text-slate-400">No active incidents</p>
+                        <p className="text-xs text-slate-600 mt-1">All systems normal</p>
+                      </div>
+                    )}
+                  </div>
+
+                  {activeIncidents.length > 0 && (
+                    <button
+                      onClick={() => {
+                        navigate('/incidents');
+                        setIsNotificationsOpen(false);
+                      }}
+                      className="w-full px-4 py-3 flex items-center justify-between border-t border-white/10 hover:bg-white/5 transition-colors group"
+                    >
+                      <span className="text-xs font-medium text-slate-400 group-hover:text-white transition-colors">View All Incidents</span>
+                      <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-yellow-400 transition-colors" />
+                    </button>
+                  )}
+                </div>
               )}
-            </button>
+            </div>
           </div>
         </header>
 
