@@ -1,11 +1,12 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, Video, AlertTriangle, Map, Menu, Bell, User, Settings, LogOut, BarChart3, Wifi, WifiOff, ChevronRight, Ambulance } from 'lucide-react';
+import { LayoutDashboard, Video, AlertTriangle, Map, Menu, Bell, User, Settings, LogOut, BarChart3, Wifi, WifiOff, ChevronRight, Ambulance, Info, Siren, MapPin, Clock } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useIncidents } from '../context/IncidentContext';
 import { IncidentSeverity, EmergencyDispatchStatus } from '../types';
 import { toast } from 'react-toastify';
+import { getSeverityToastConfig, playAlertSound, showPushNotification, isNotificationEnabled } from '../utils/notifications';
 
 const getRelativeTime = (timestamp: string): string => {
   const now = new Date().getTime();
@@ -34,7 +35,27 @@ export const Layout: React.FC = () => {
     d => d.status !== EmergencyDispatchStatus.COMPLETED
   ).slice(0, 3);
 
-  // Show toast for new incidents
+  const getSeverityIcon = (severity: IncidentSeverity) => {
+    switch (severity) {
+      case IncidentSeverity.LOW: return <Info className="text-blue-400" />;
+      case IncidentSeverity.MEDIUM: return <AlertTriangle className="text-yellow-400" />;
+      case IncidentSeverity.HIGH: return <AlertTriangle className="text-orange-400" />;
+      case IncidentSeverity.CRITICAL: return <Siren className="text-red-400" />;
+      default: return <AlertTriangle className="text-yellow-400" />;
+    }
+  };
+
+  const getSeverityTitle = (severity: IncidentSeverity) => {
+    switch (severity) {
+      case IncidentSeverity.LOW: return 'Minor Incident Detected';
+      case IncidentSeverity.MEDIUM: return 'Incident Detected';
+      case IncidentSeverity.HIGH: return 'High Priority Incident';
+      case IncidentSeverity.CRITICAL: return 'CRITICAL INCIDENT';
+      default: return 'Incident Detected';
+    }
+  };
+
+  // Show toast for new incidents with severity-based styling
   useEffect(() => {
     const latestIncident = incidents[0];
     if (!latestIncident || latestIncident.resolved) return;
@@ -42,23 +63,49 @@ export const Layout: React.FC = () => {
     const incidentTime = new Date(latestIncident.timestamp).getTime();
     const now = Date.now();
     if (now - incidentTime < 5000) {
-      toast.warn(
+      if (!isNotificationEnabled()) return;
+
+      const severity = latestIncident.severity || IncidentSeverity.MEDIUM;
+      const config = getSeverityToastConfig(severity);
+      const toastFn = config.type === 'error' ? toast.error : config.type === 'info' ? toast.info : toast.warn;
+
+      toastFn(
         <div className="flex flex-col">
-          <span className="font-bold text-yellow-400">New Incident Detected!</span>
-          <span className="text-sm text-slate-200">{latestIncident.type} - {latestIncident.description}</span>
+          <div className="flex items-center gap-2 mb-1">
+            {severity === IncidentSeverity.CRITICAL && <Siren className="w-4 h-4 text-red-400 animate-pulse" />}
+            <span className={`font-bold ${config.iconColor}`}>{getSeverityTitle(severity)}</span>
+          </div>
+          <span className="text-sm text-slate-200">{latestIncident.type}</span>
+          <span className="text-xs text-slate-400 mt-1">{latestIncident.description}</span>
+          <div className="flex items-center gap-3 mt-2 text-xs text-slate-500">
+            <span className="flex items-center gap-1"><MapPin className="w-3 h-3" />{latestIncident.cameraId}</span>
+            <span className="flex items-center gap-1"><Clock className="w-3 h-3" />{getRelativeTime(latestIncident.timestamp)}</span>
+          </div>
         </div>,
         {
           position: "top-right",
-          autoClose: 5000,
+          autoClose: config.autoClose,
           hideProgressBar: false,
           closeOnClick: true,
           pauseOnHover: true,
           draggable: true,
           theme: "dark",
-          icon: <AlertTriangle className="text-yellow-400" />,
+          icon: getSeverityIcon(severity),
           toastId: latestIncident.id,
         }
       );
+
+      if (config.playSound) {
+        playAlertSound(severity);
+      }
+
+      if (config.pushNotification) {
+        showPushNotification(
+          `${getSeverityTitle(severity)} - ${latestIncident.type}`,
+          `${latestIncident.description} at ${latestIncident.cameraId}`,
+          { tag: `incident-${latestIncident.id}`, requireInteraction: true }
+        );
+      }
     }
   }, [incidents]);
 
