@@ -74,3 +74,31 @@ export interface Signal {
   redDuration: number;
   lastCycleChange?: string;
 }
+
+export enum EmergencyDispatchType {
+  AMBULANCE = 'Ambulance',
+  POLICE = 'Police',
+  FIRE = 'Fire',
+  TOW = 'Tow Truck'
+}
+
+export enum EmergencyDispatchStatus {
+  DISPATCHED = 'Dispatched',
+  EN_ROUTE = 'En Route',
+  ON_SCENE = 'On Scene',
+  COMPLETED = 'Completed'
+}
+
+export interface EmergencyDispatch {
+  id: string;
+  incidentId: string;
+  incidentType: string;
+  cameraId: string;
+  cameraName: string;
+  location: string;
+  dispatchType: EmergencyDispatchType;
+  status: EmergencyDispatchStatus;
+  estimatedArrivalMinutes: number;
+  timestamp: string;
+  notes?: string;
+}
