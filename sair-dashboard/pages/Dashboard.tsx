@@ -4,6 +4,7 @@ import { Activity, AlertTriangle, Car, Video, CheckCircle, MoreHorizontal, Arrow
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { StatCard } from '../components/StatCard';
 import { EmergencyPanel } from '../components/EmergencyPanel';
+import { SignalControlPanel } from '../components/SignalControlPanel';
 import { useNavigate } from 'react-router-dom';
 import { useCameras } from '../context/CameraContext';
 import { useIncidents } from '../context/IncidentContext';
@@ -218,12 +219,15 @@ export const Dashboard: React.FC = () => {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="lg:col-span-1">
           <EmergencyPanel 
             dispatches={emergencyDispatches}
             onNewDispatch={(dispatch: EmergencyDispatch) => addEmergencyDispatch(dispatch)}
           />
+        </div>
+        <div className="lg:col-span-1">
+          <SignalControlPanel />
         </div>
       </div>
     </div>

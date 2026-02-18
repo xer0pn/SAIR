@@ -1172,6 +1172,72 @@ async def delete_signal(signal_id: str):
     return {"status": "success"}
 
 
+# ==================== Batch Signal Control ====================
+
+
+@app.post("/api/signals/all/status")
+async def set_all_signals_status(updates: Dict[str, Any]):
+    """Set all signals to a specific status (MANUAL mode)."""
+    status = updates.get("status")
+    if status not in ["RED", "YELLOW", "GREEN"]:
+        raise HTTPException(
+            status_code=400, detail="Status must be RED, YELLOW, or GREEN"
+        )
+
+    signals = db.get_signals()
+    updated_count = 0
+
+    for signal in signals:
+        signal_id = signal["id"] if isinstance(signal, dict) else signal.id
+        update_data = {"status": status, "mode": "MANUAL"}
+        success = db.update_signal(signal_id, update_data)
+        if success:
+            updated_count += 1
+            await manager.broadcast(
+                {
+                    "type": "signal_updated",
+                    "data": {"id": signal_id, "status": status, "mode": "MANUAL"},
+                }
+            )
+
+    await manager.broadcast(
+        {
+            "type": "batch_signal_update",
+            "data": {"action": "all_status", "status": status, "count": updated_count},
+        }
+    )
+
+    print(f"[Signals] Set all {updated_count} signals to {status} (MANUAL)")
+    return {"status": "success", "count": updated_count, "signal_status": status}
+
+
+@app.post("/api/signals/all/auto")
+async def set_all_signals_auto():
+    """Return all signals to AUTO mode."""
+    signals = db.get_signals()
+    updated_count = 0
+
+    for signal in signals:
+        signal_id = signal["id"] if isinstance(signal, dict) else signal.id
+        update_data = {"mode": "AUTO"}
+        success = db.update_signal(signal_id, update_data)
+        if success:
+            updated_count += 1
+            await manager.broadcast(
+                {"type": "signal_updated", "data": {"id": signal_id, "mode": "AUTO"}}
+            )
+
+    await manager.broadcast(
+        {
+            "type": "batch_signal_update",
+            "data": {"action": "all_auto", "count": updated_count},
+        }
+    )
+
+    print(f"[Signals] Returned all {updated_count} signals to AUTO mode")
+    return {"status": "success", "count": updated_count}
+
+
 # ==================== Analytics Endpoints ====================
 
 

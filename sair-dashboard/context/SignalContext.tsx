@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { Signal, SignalStatus, SignalMode } from '../types';
 import { socketService } from '../services/socket';
+import { setAllSignalsStatus as apiSetAllSignalsStatus, setAllSignalsAuto as apiSetAllSignalsAuto } from '../services/api';
 
 interface SignalContextType {
     signals: Signal[];
@@ -10,6 +11,8 @@ interface SignalContextType {
     deleteSignal: (id: string) => Promise<boolean>;
     setSignalStatus: (id: string, status: SignalStatus, mode?: SignalMode) => Promise<boolean>;
     refreshSignals: () => Promise<void>;
+    setAllSignalsStatus: (status: SignalStatus) => Promise<{ count: number }>;
+    setAllSignalsAuto: () => Promise<{ count: number }>;
 }
 
 const SignalContext = createContext<SignalContextType | undefined>(undefined);
@@ -58,10 +61,12 @@ export const SignalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 const data = message.data as any;
                 setSignals(prev => prev.map(sig =>
                     sig.id === data.id
-                        ? { ...sig, status: data.status, lastCycleChange: data.last_cycle_change }
+                        ? { ...sig, status: data.status || sig.status, mode: data.mode || sig.mode, lastCycleChange: data.last_cycle_change }
                         : sig
                 ));
             } else if (message.type === 'signals_refreshed') {
+                fetchSignals();
+            } else if (message.type === 'batch_signal_update') {
                 fetchSignals();
             }
         });
@@ -172,6 +177,28 @@ export const SignalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return false;
     };
 
+    const setAllSignalsStatusHandler = async (status: SignalStatus): Promise<{ count: number }> => {
+        try {
+            const result = await apiSetAllSignalsStatus(status as 'RED' | 'YELLOW' | 'GREEN');
+            await fetchSignals();
+            return { count: result.count };
+        } catch (error) {
+            console.error('Failed to set all signals status:', error);
+            return { count: 0 };
+        }
+    };
+
+    const setAllSignalsAutoHandler = async (): Promise<{ count: number }> => {
+        try {
+            const result = await apiSetAllSignalsAuto();
+            await fetchSignals();
+            return { count: result.count };
+        } catch (error) {
+            console.error('Failed to set all signals to auto:', error);
+            return { count: 0 };
+        }
+    };
+
     return (
         <SignalContext.Provider value={{
             signals,
@@ -180,7 +207,9 @@ export const SignalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             updateSignal,
             deleteSignal,
             setSignalStatus,
-            refreshSignals: fetchSignals
+            refreshSignals: fetchSignals,
+            setAllSignalsStatus: setAllSignalsStatusHandler,
+            setAllSignalsAuto: setAllSignalsAutoHandler
         }}>
             {children}
         </SignalContext.Provider>

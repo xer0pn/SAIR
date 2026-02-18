@@ -1,7 +1,7 @@
 
 import React, { useState } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, useMap, useMapEvents } from 'react-leaflet';
-import { CameraStatus } from '../types';
+import { CameraStatus, SignalStatus, SignalMode } from '../types';
 import { useNavigate } from 'react-router-dom';
 import L from 'leaflet';
 import { Video, MapPin, Plus } from 'lucide-react';
@@ -9,7 +9,7 @@ import { useCameras } from '../context/CameraContext';
 import { useSignals } from '../context/SignalContext';
 import { AddCameraModal } from '../components/AddCameraModal';
 import { AddSignalModal } from '../components/AddSignalModal';
-import { TrafficCone, Zap, MousePointer2 } from 'lucide-react';
+import { TrafficCone, Zap, MousePointer2, Loader2 } from 'lucide-react';
 
 // Coordinates for Riyadh Center
 const RIYADH_CENTER = [24.7136, 46.6753];
@@ -69,10 +69,20 @@ const createSignalIcon = (status: string) => {
 export const TrafficMap: React.FC = () => {
   const navigate = useNavigate();
   const { cameras, addCamera } = useCameras();
-  const { signals, addSignal } = useSignals();
+  const { signals, addSignal, setSignalStatus } = useSignals();
   const [isCameraModalOpen, setIsCameraModalOpen] = useState(false);
   const [isSignalModalOpen, setIsSignalModalOpen] = useState(false);
   const [mouseCoords, setMouseCoords] = useState<{ lat: number, lng: number } | null>(null);
+  const [controllingSignal, setControllingSignal] = useState<string | null>(null);
+
+  const handleQuickSignalControl = async (signalId: string, status: SignalStatus, mode: SignalMode) => {
+    setControllingSignal(signalId);
+    try {
+      await setSignalStatus(signalId, status, mode);
+    } finally {
+      setTimeout(() => setControllingSignal(null), 500);
+    }
+  };
 
   const MapEvents = () => {
     useMapEvents({
@@ -177,16 +187,23 @@ export const TrafficMap: React.FC = () => {
               icon={createSignalIcon(sig.status)}
             >
               <Popup className="glass-popup">
-                <div className="min-w-[200px]">
-                  <div className="flex items-center space-x-2 mb-1">
-                    <TrafficCone className="w-4 h-4 text-yellow-400" />
-                    <h3 className="text-sm font-bold text-white uppercase tracking-wider">{sig.name}</h3>
+                <div className="min-w-[220px]">
+                  <div className="flex items-center justify-between mb-1">
+                    <div className="flex items-center space-x-2">
+                      <TrafficCone className="w-4 h-4 text-yellow-400" />
+                      <h3 className="text-sm font-bold text-white uppercase tracking-wider">{sig.name}</h3>
+                    </div>
+                    {sig.mode === 'MANUAL' && (
+                      <span className="px-1.5 py-0.5 text-[8px] font-bold bg-orange-500/20 text-orange-400 rounded border border-orange-500/30">
+                        MANUAL
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs text-slate-400 flex items-center mb-3">
                     <MapPin className="w-3 h-3 mr-1" /> {sig.location}
                   </p>
 
-                  <div className="grid grid-cols-2 gap-2 mb-4">
+                  <div className="grid grid-cols-2 gap-2 mb-3">
                     <div className="bg-black/40 rounded-lg p-2 border border-white/5">
                       <p className="text-[8px] text-slate-500 uppercase font-bold mb-1">Status</p>
                       <div className="flex items-center">
@@ -200,6 +217,56 @@ export const TrafficMap: React.FC = () => {
                         <Zap className={`w-2 h-2 mr-1.5 ${sig.mode === 'AUTO' ? 'text-yellow-400' : 'text-slate-400'}`} />
                         <span className="text-[10px] font-bold text-white">{sig.mode}</span>
                       </div>
+                    </div>
+                  </div>
+
+                  <div className="mb-3">
+                    <p className="text-[8px] text-slate-500 uppercase font-bold mb-2">Quick Control</p>
+                    <div className="grid grid-cols-4 gap-1">
+                      <button
+                        onClick={() => handleQuickSignalControl(sig.id, SignalStatus.RED, SignalMode.MANUAL)}
+                        disabled={controllingSignal === sig.id}
+                        className={`py-1.5 rounded text-[9px] font-bold transition-all ${
+                          sig.status === 'RED' && sig.mode === 'MANUAL'
+                            ? 'bg-red-500 text-white'
+                            : 'bg-red-500/20 text-red-400 hover:bg-red-500/30'
+                        } disabled:opacity-50`}
+                      >
+                        {controllingSignal === sig.id ? <Loader2 className="w-3 h-3 animate-spin mx-auto" /> : 'RED'}
+                      </button>
+                      <button
+                        onClick={() => handleQuickSignalControl(sig.id, SignalStatus.YELLOW, SignalMode.MANUAL)}
+                        disabled={controllingSignal === sig.id}
+                        className={`py-1.5 rounded text-[9px] font-bold transition-all ${
+                          sig.status === 'YELLOW' && sig.mode === 'MANUAL'
+                            ? 'bg-yellow-500 text-black'
+                            : 'bg-yellow-500/20 text-yellow-400 hover:bg-yellow-500/30'
+                        } disabled:opacity-50`}
+                      >
+                        {controllingSignal === sig.id ? <Loader2 className="w-3 h-3 animate-spin mx-auto" /> : 'YEL'}
+                      </button>
+                      <button
+                        onClick={() => handleQuickSignalControl(sig.id, SignalStatus.GREEN, SignalMode.MANUAL)}
+                        disabled={controllingSignal === sig.id}
+                        className={`py-1.5 rounded text-[9px] font-bold transition-all ${
+                          sig.status === 'GREEN' && sig.mode === 'MANUAL'
+                            ? 'bg-green-500 text-white'
+                            : 'bg-green-500/20 text-green-400 hover:bg-green-500/30'
+                        } disabled:opacity-50`}
+                      >
+                        {controllingSignal === sig.id ? <Loader2 className="w-3 h-3 animate-spin mx-auto" /> : 'GRN'}
+                      </button>
+                      <button
+                        onClick={() => handleQuickSignalControl(sig.id, sig.status, SignalMode.AUTO)}
+                        disabled={controllingSignal === sig.id || sig.mode === 'AUTO'}
+                        className={`py-1.5 rounded text-[9px] font-bold transition-all ${
+                          sig.mode === 'AUTO'
+                            ? 'bg-blue-500 text-white'
+                            : 'bg-blue-500/20 text-blue-400 hover:bg-blue-500/30'
+                        } disabled:opacity-50`}
+                      >
+                        AUTO
+                      </button>
                     </div>
                   </div>
 

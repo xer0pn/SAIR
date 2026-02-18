@@ -217,3 +217,20 @@ export async function triggerTestEmergency(): Promise<{ status: string; dispatch
     if (!res.ok) throw new Error('Failed to trigger test emergency');
     return res.json();
 }
+
+// Signal Batch Control
+export async function setAllSignalsStatus(status: 'RED' | 'YELLOW' | 'GREEN'): Promise<{ status: string; count: number; signal_status: string }> {
+    const res = await fetch(`${API_BASE}/signals/all/status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status }),
+    });
+    if (!res.ok) throw new Error('Failed to set all signals status');
+    return res.json();
+}
+
+export async function setAllSignalsAuto(): Promise<{ status: string; count: number }> {
+    const res = await fetch(`${API_BASE}/signals/all/auto`, { method: 'POST' });
+    if (!res.ok) throw new Error('Failed to set all signals to auto');
+    return res.json();
+}
