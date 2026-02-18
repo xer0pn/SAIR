@@ -5,6 +5,8 @@ detection:
   #                   which dramatically reduces ID swaps in dense congestion.
   #                   ~20-30% slower than yolov8n but far more reliable.
   model: "yolov8n-seg"
+  # Tracker algorithm: "bytetrack" (motion only) or "botsort" (includes ReID)
+  tracker_type: "botsort.yaml"
   # Confidence threshold: 0.5 is optimal for traffic scenes
   # - Catches partially occluded vehicles (common in congested traffic)
   # - Filters obvious false positives
@@ -66,8 +68,9 @@ tracking:
   # ByteTrack parameters - OPTIMIZED for traffic
   # Lower activation threshold catches occluded/partial vehicles
   track_activation_threshold: 0.2
-  # High buffer maintains IDs during long occlusions (vehicles behind trucks, etc)
-  lost_track_buffer: 120
+  # Buffer of 30 frames handles brief occlusions/misses.
+  # Exiting vehicles are removed immediately by boundary detection.
+  lost_track_buffer: 30
   # IoU threshold for matching - slightly lower for overlapping vehicles
   minimum_matching_threshold: 0.7
   frame_rate: 30
@@ -97,6 +100,6 @@ zones:
   occupancy_gap_tolerance: 3.0
 
   # Whether to draw the zone grid on the annotated video output.
-  show_zones: true
+  show_zones: false
 
 

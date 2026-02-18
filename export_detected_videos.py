@@ -53,14 +53,16 @@ def annotate_frame(
     fps: float,
     frame_count: int,
     has_sudden_stop: bool,
+    show_zones: bool = False,
 ) -> np.ndarray:
     """Draw all overlays onto *frame* and return the result."""
     annotated = frame.copy()
     h, w = annotated.shape[:2]
 
-    # 1. Zone occupancy grid (bottom layer)
-    accident_zone_ids = set(zone_detector.active_accidents.keys())
-    annotated = zone_detector.draw_zones(annotated, accident_zone_ids, alpha=0.22)
+    # 1. Zone occupancy grid (bottom layer) - only if enabled
+    if show_zones:
+        accident_zone_ids = set(zone_detector.active_accidents.keys())
+        annotated = zone_detector.draw_zones(annotated, accident_zone_ids, alpha=0.22)
 
     # 2. Per-vehicle overlays
     for vehicle in tracked:
@@ -172,18 +174,26 @@ def process_video(
 
     model_name = detection_cfg.get('model', 'yolov8n-seg')
     conf_thr   = detection_cfg.get('confidence_threshold', 0.3)
+    tracker_type = detection_cfg.get('tracker_type', 'bytetrack')
 
     print(f"  Model     : {model_name}")
     print(f"  Confidence: {conf_thr}")
-    print(f"  Tracker   : {tracking_cfg.get('algorithm', 'bytetrack')}")
+    print(f"  Tracker   : {tracker_type}")
     print(f"  Stationary threshold: {DEMO_STATIONARY_THRESHOLD}s (demo mode)")
 
-    detector = VehicleDetector(model_name=model_name, confidence_threshold=conf_thr)
+    detector = VehicleDetector(
+        model_name=model_name,
+        confidence_threshold=conf_thr,
+        tracker_type=tracker_type if "botsort" in tracker_type else None
+    )
 
     tracker = create_tracker(
-        tracking_cfg.get('algorithm', 'bytetrack'),
+        tracker_type,
         tracking_cfg,
     )
+    # Enable boundary detection for entry/exit tracking
+    if hasattr(tracker, 'set_frame_size'):
+        tracker.set_frame_size(vid_w, vid_h)
 
     accident_detector = AccidentDetector(
         stationary_threshold=DEMO_STATIONARY_THRESHOLD,
@@ -215,10 +225,12 @@ def process_video(
         if not ret:
             break
 
+        if cv2.waitKey(1) & 0xFF == ord('q'):
+            break
+
         frame_count += 1
         t_now  = time.time()
         proc_fps = 1.0 / max(t_now - t_last, 1e-6)
-        t_last = t_now
 
         # Detect → track → accident check
         detections = detector.detect(frame)
@@ -238,6 +250,7 @@ def process_video(
             frame, tracked, accidents,
             zone_detector, accident_detector,
             proc_fps, frame_count, has_sudden_stop,
+            show_zones=zones_cfg.get('show_zones', False),
         )
         out.write(annotated)
 
@@ -263,34 +276,47 @@ def main():
     print("  Normal (green) + Sudden-stop (orange) + Accident (red)")
     print("=" * 64)
 
-    config    = load_config()
+    config = load_config()
     videos_dir = PROJECT_ROOT / "tests" / "test_videos"
+    output_dir = PROJECT_ROOT / "tests" / "test_detection"
+    
+    # Create output directory if it doesn't exist
+    output_dir.mkdir(parents=True, exist_ok=True)
 
-    candidates = [
-        ("cars1.mp4", "cars1_detected.mp4"),
-        ("car4.mp4",  "car4_detected.mp4"),
-        ("cars2.mp4", "cars2_detected.mp4"),
-        ("cars3.mp4", "cars3_detected.mp4"),
+    # Process specific test videos
+    # Process specific test videos
+    video_files = [
+        # "cars3.mp4",
+        "cars6.mp4",
+        # "Cars5.mp4",
     ]
-
-    results = []
-    for inp_name, out_name in candidates:
-        inp = videos_dir / inp_name
-        out = videos_dir / out_name
-        if not inp.exists():
-            print(f"\n  [skip] {inp_name} — not found")
-            results.append((inp_name, False, "not found"))
-            continue
-        ok = process_video(str(inp), str(out), config)
-        results.append((inp_name, ok, "OK" if ok else "FAILED"))
-
+    
+    # Process the first video in the list for now
+    input_file = video_files[0]
+    output_file = f"{Path(input_file).stem}_detected.mp4"
+    
+    inp = videos_dir / input_file
+    out = output_dir / output_file
+    
+    if not inp.exists():
+        print(f"\n  ERROR: {input_file} not found in {videos_dir}")
+        print(f"  Exiting...")
+        return
+    
+    print(f"\n  Processing: {input_file}")
+    print(f"  Output to: {output_dir / output_file}")
+    
+    ok = process_video(str(inp), str(out), config)
+    
     print("\n" + "=" * 64)
-    print("  SUMMARY")
+    print("  RESULT")
     print("=" * 64)
-    for name, ok, status in results:
-        print(f"  {'✓' if ok else '✗'}  {name:20s}  {status}")
-    done = sum(1 for _, ok, _ in results if ok)
-    print(f"\n  {done}/{len(results)} videos exported successfully")
+    if ok:
+        print(f"  ✓  {input_file} → {output_file}")
+        print(f"\n  Detection video saved to: tests/test_detection/")
+    else:
+        print(f"  ✗  {input_file} — FAILED")
+
 
 
 if __name__ == "__main__":

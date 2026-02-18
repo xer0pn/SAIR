@@ -53,6 +53,7 @@ class TrackedVehicle:
     # ByteTrack specific - tracks consecutive frames with detection
     hit_streak: int = 0
     age: int = 0
+    lost_frames: int = 0  # Frames tracked but not detected
 
     # Segmentation mask aligned to the full frame (None for bbox-only models).
     # Shape: (frame_H, frame_W), dtype uint8.
@@ -148,6 +149,11 @@ class ByteTrackVehicleTracker:
 
         # Track statistics
         self._total_tracks_created = 0
+        
+        # Frame boundaries for entry/exit detection
+        self.frame_width = 640
+        self.frame_height = 480
+        self.exit_margin = 10  # pixels from edge to consider "exited"
 
     def _distance(self, p1: Tuple[float, float], p2: Tuple[float, float]) -> float:
         """Calculate Euclidean distance between two points."""
@@ -226,6 +232,37 @@ class ByteTrackVehicleTracker:
             data={"class_name": class_names}
         )
 
+    def set_frame_size(self, width: int, height: int) -> None:
+        """Set frame dimensions for boundary detection.
+        
+        Args:
+            width: Frame width in pixels
+            height: Frame height in pixels
+        """
+        self.frame_width = width
+        self.frame_height = height
+    
+    def _is_vehicle_exiting(self, vehicle: TrackedVehicle) -> bool:
+        """Check if vehicle is leaving the frame boundaries.
+        
+        A vehicle is considered exiting if its centroid is within exit_margin
+        pixels of any frame edge.
+        
+        Args:
+            vehicle: Vehicle to check
+            
+        Returns:
+            True if vehicle is near frame boundary (exiting)
+        """
+        cx, cy = vehicle.centroid
+        margin = self.exit_margin
+        
+        # Check if near any edge
+        if (cx < margin or cx > self.frame_width - margin or
+            cy < margin or cy > self.frame_height - margin):
+            return True
+        return False
+    
     def update(self, detections: List[Detection]) -> List[TrackedVehicle]:
         """Update tracker with new detections.
 
@@ -269,7 +306,8 @@ class ByteTrackVehicleTracker:
                 if "class_name" in tracked_detections.data:
                     class_name = tracked_detections.data["class_name"][i]
                 else:
-                    class_name = {2: 'car', 3: 'motorcycle', 5: 'bus', 7: 'truck'}.get(
+                    # 0=person is now supported!
+                    class_name = {0: 'person', 2: 'car', 3: 'motorcycle', 5: 'bus', 7: 'truck'}.get(
                         class_id, 'vehicle'
                     )
 
@@ -324,21 +362,28 @@ class ByteTrackVehicleTracker:
                     )
                     self._class_map[tracker_id] = class_name
 
-        # Handle vehicles not seen this frame
-        # ByteTrack handles lost track buffering internally, but we need to
-        # update our TrackedVehicle objects and potentially remove stale ones
+        # Handle vehicles not seen this frame + boundary exit detection
         for vehicle_id in list(self.vehicles.keys()):
             if vehicle_id not in seen_ids:
                 vehicle = self.vehicles[vehicle_id]
                 vehicle.hit_streak = 0
                 vehicle.age += 1
 
-                # Keep vehicle for a grace period even if ByteTrack dropped it
-                # This helps with our stationary duration calculations
-                time_since_seen = current_time - vehicle.last_seen
-                if time_since_seen > 5.0:  # 5 second grace period
-                    # Only remove if vehicle wasn't stationary (accidents stay)
-                    if vehicle.stationary_duration < 10.0:
+                # Immediate removal for vehicles that exited frame boundaries
+                if self._is_vehicle_exiting(vehicle):
+                    # Vehicle crossed boundary, immediately remove to free ID
+                    del self.vehicles[vehicle_id]
+                    if vehicle_id in self._class_map:
+                        del self._class_map[vehicle_id]
+                    continue
+
+                # With exit detection, trust ByteTrack's buffer - no extra grace period
+                # Only keep vehicles if they're stationary (accidents)
+                if vehicle.stationary_duration < 10.0:
+                    # Non-accident disappeared - ByteTrack handles buffer (30 frames)
+                    # Use 1.0s as a safety cleanup for lost tracks that aren't exits
+                    time_since_seen = current_time - vehicle.last_seen
+                    if time_since_seen > 1.0:
                         del self.vehicles[vehicle_id]
                         if vehicle_id in self._class_map:
                             del self._class_map[vehicle_id]
@@ -386,6 +431,205 @@ class ByteTrackVehicleTracker:
         }
 
 
+class BotSortVehicleTracker:
+    """Tracker adapter for native YOLOv8 BoT-SORT results.
+    
+    This tracker assumes detections already have valid tracker_ids assigned by
+    the upstream detector (using model.track()). It manages vehicle state
+    persistence, stationary detection, and accident logic.
+    """
+
+    def __init__(
+        self,
+        frame_rate: int = 30,
+        stationary_threshold: float = 3.0,
+        stationary_check_frames: int = 15,
+        movement_threshold: float = 5.0,
+        lost_buffer: int = 30
+    ):
+        self.vehicles: Dict[int, TrackedVehicle] = {}
+        self._class_map: Dict[int, str] = {}  # ID -> class_name
+        self._total_tracks_created = 0
+        
+        # Settings
+        self.frame_rate = frame_rate
+        self.stationary_threshold = stationary_threshold
+        self.stationary_check_frames = stationary_check_frames
+        self.movement_threshold = movement_threshold
+        self.lost_buffer = lost_buffer
+        
+        # Frame boundaries
+        self.frame_width = 640
+        self.frame_height = 480
+        self.exit_margin = 10
+
+    def _distance(self, p1: Tuple[float, float], p2: Tuple[float, float]) -> float:
+        return np.sqrt((p1[0] - p2[0])**2 + (p1[1] - p2[1])**2)
+
+    def _is_stationary(self, vehicle: TrackedVehicle) -> bool:
+        if len(vehicle.previous_centroids) < self.stationary_check_frames:
+            return False
+            
+        start_centroid = vehicle.previous_centroids[0]
+        end_centroid = vehicle.previous_centroids[-1]
+        
+        displacement = self._distance(start_centroid, end_centroid)
+        if displacement > self.movement_threshold:
+            return False
+            
+        max_jump = 0.0
+        for i in range(len(vehicle.previous_centroids) - 1):
+            jump = self._distance(vehicle.previous_centroids[i], vehicle.previous_centroids[i+1])
+            max_jump = max(max_jump, jump)
+            
+        if max_jump > (self.movement_threshold / 2):
+            return False
+            
+        return True
+
+    def _is_vehicle_exiting(self, vehicle: TrackedVehicle) -> bool:
+        x1, y1, x2, y2 = vehicle.bbox
+        cx, cy = vehicle.centroid
+        
+        # Check if centroid is near any border
+        is_exiting = (
+            cx < self.exit_margin or 
+            cx > (self.frame_width - self.exit_margin) or
+            cy < self.exit_margin or 
+            cy > (self.frame_height - self.exit_margin)
+        )
+        return is_exiting
+
+    def update(self, detections: List['Detection']) -> List[TrackedVehicle]:
+        """Update tracker with already-tracked detections."""
+        current_time = time.time()
+        seen_ids = set()
+
+        # Update frame size if possible from detections (assuming standardized)
+        # But detections don't carry frame size. We assume 640x480 or updated via external call?
+        # Actually ByteTrackVehicleTracker updates it in update loop using tracked_detections.
+        # We can infer from max bounds? No.
+        # Let's just trust defaults or update if we see something larger.
+        
+        for det in detections:
+            # Skip if no tracker ID (shouldn't happen if configured correctly)
+            if det.tracker_id is None:
+                continue
+                
+            tid = det.tracker_id
+            seen_ids.add(tid)
+            
+            # Update frame dimensions dynamic check
+            self.frame_width = max(self.frame_width, det.bbox[2])
+            self.frame_height = max(self.frame_height, det.bbox[3])
+
+            if tid in self.vehicles:
+                # Update existing
+                vehicle = self.vehicles[tid]
+                
+                # History
+                vehicle.previous_centroids.append(vehicle.centroid)
+                if len(vehicle.previous_centroids) > 30:
+                    vehicle.previous_centroids.pop(0)
+
+                # State
+                vehicle.centroid = det.center
+                vehicle.bbox = det.bbox
+                vehicle.confidence = det.confidence
+                vehicle.mask = det.mask
+                vehicle.last_seen = current_time
+                vehicle.hit_streak += 1
+                vehicle.age += 1
+                vehicle.lost_frames = 0  # Reset lost counter
+
+                # Stationary check
+                if self._is_stationary(vehicle):
+                    if vehicle.stationary_since is None:
+                        vehicle.stationary_since = current_time
+                else:
+                    vehicle.stationary_since = None
+            else:
+                # Create new
+                self._total_tracks_created += 1
+                self.vehicles[tid] = TrackedVehicle(
+                    id=tid,
+                    centroid=det.center,
+                    bbox=det.bbox,
+                    class_name=det.class_name,
+                    confidence=det.confidence,
+                    mask=det.mask,
+                    first_seen=current_time,
+                    last_seen=current_time,
+                    hit_streak=1,
+                    age=1
+                )
+                self._class_map[tid] = det.class_name
+
+        # Cleanup (trust native tracker for buffer, but clean up our registry)
+        # If native drops it, we drop it after a small safety margin?
+        # Actually BoT-SORT manages tracks. If it returns a track, it's alive.
+        # If it doesn't, it might be buffered internally or lost.
+        # If we don't receive it, we assume it's lost/buffered.
+        # But we need to keep `stationary` status alive if permitted?
+        # No, simpler to just sync with upstream.
+        # BUT: For accident logic, we check `stationary_duration`.
+        # If we delete it immediately, we might lose accident info?
+        # Standard: delete if not seen.
+        
+        # Sync with upstream: remove any ID not in seen_ids
+        # UNLESS we want to implement our own persistence.
+        # Ideally, BoT-SORT handles persistence (ReID). So if it's lost there, it's really lost.
+        # So we should delete.
+        current_ids = list(self.vehicles.keys())
+        for vid in current_ids:
+            if vid not in seen_ids:
+                # Native tracker stopped reporting this ID (lost/occluded)
+                vehicle = self.vehicles[vid]
+                vehicle.hit_streak = 0
+                vehicle.age += 1
+                vehicle.lost_frames += 1
+                
+                # 1. IMMEDIATE REMOVAL: Vehicle exited frame boundary
+                if self._is_vehicle_exiting(vehicle):
+                    del self.vehicles[vid]
+                    if vid in self._class_map:
+                        del self._class_map[vid]
+                    continue
+                    
+                # 2. BUFFERED REMOVAL: Vehicle lost for too long
+                if vehicle.lost_frames > self.lost_buffer:
+                    del self.vehicles[vid]
+                    if vid in self._class_map:
+                        del self._class_map[vid]
+                    continue
+                    
+                # 3. PERSISTENCE: Keep vehicle in state (it might come back)
+                # Ensure stationary status is preserved or updated?
+                # If lost, we assume position is same or unknown?
+                # For stationary detection, we keep previous state.
+
+        return [v for v in self.vehicles.values() if v.is_confirmed]
+
+    def get_stationary_vehicles(self, min_duration: float = 10.0) -> List[TrackedVehicle]:
+        return [
+            v for v in self.vehicles.values()
+            if v.stationary_duration >= min_duration and v.is_confirmed
+        ]
+
+    def clear(self) -> None:
+        self.vehicles.clear()
+        self._class_map.clear()
+        # No internal tracker to reset, as it lives in VehicleDetector model
+        
+    def get_stats(self) -> Dict:
+        return {
+            "total_tracks_created": self._total_tracks_created,
+            "active_tracks": len(self.vehicles),
+            "confirmed_tracks": sum(1 for v in self.vehicles.values() if v.is_confirmed),
+            "stationary_vehicles": sum(1 for v in self.vehicles.values() if v.is_stationary)
+        }
+
+
 def create_tracker(algorithm: str = "bytetrack", config: Dict = None) -> object:
     """Factory function to create the appropriate tracker based on configuration.
 
@@ -400,7 +644,15 @@ def create_tracker(algorithm: str = "bytetrack", config: Dict = None) -> object:
     """
     config = config or {}
 
-    if algorithm.lower() == "bytetrack":
+    if "botsort" in algorithm.lower():
+        return BotSortVehicleTracker(
+            frame_rate=config.get("frame_rate", 30),
+            stationary_threshold=config.get("stationary_threshold", 3.0),
+            stationary_check_frames=config.get("stationary_check_frames", 15),
+            movement_threshold=config.get("movement_threshold", 5.0),
+            lost_buffer=config.get("lost_track_buffer", 30)
+        )
+    elif algorithm.lower() == "bytetrack":
         return ByteTrackVehicleTracker(
             track_activation_threshold=config.get("track_activation_threshold", 0.25),
             lost_track_buffer=config.get("lost_track_buffer", 100),
