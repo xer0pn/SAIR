@@ -301,15 +301,15 @@ class SAIREngine:
                 cv2.rectangle(annotated, (x1, y1), (x2, y2), color, 2)
 
             # Draw vehicle info label
-            label = f"ID:{vehicle.id} L{vehicle.lane}"
-            if vehicle.is_stationary:
-                label += f" {vehicle.stationary_duration:.0f}s"
+            label = "" 
+            # if vehicle.is_stationary:
+            #    label += f"{vehicle.stationary_duration:.0f}s"
 
-            cv2.putText(
-                annotated, label,
-                (x1, y1 - 5),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2
-            )
+            # cv2.putText(
+            #    annotated, label,
+            #    (x1, y1 - 5),
+            #    cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2
+            # )
 
             # Draw centroid dot
             cv2.circle(annotated, (cx, cy), 4, color, -1)

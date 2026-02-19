@@ -70,7 +70,7 @@ tracking:
   track_activation_threshold: 0.2
   # Buffer of 30 frames handles brief occlusions/misses.
   # Exiting vehicles are removed immediately by boundary detection.
-  lost_track_buffer: 30
+  lost_track_buffer: 5
   # IoU threshold for matching - slightly lower for overlapping vehicles
   minimum_matching_threshold: 0.7
   frame_rate: 30

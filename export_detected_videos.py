@@ -93,14 +93,16 @@ def annotate_frame(
             cv2.rectangle(annotated, (x1, y1), (x2, y2), color, 2)
 
         # Label
-        label = f"ID:{vehicle.id}"
+        label = ""  # ID removed as requested
         if state:
-            label += f" {state}"
-        (lw, lh), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
-        cy_label = max(y1 - 4, lh + 4)
-        cv2.rectangle(annotated, (x1, cy_label - lh - 4), (x1 + lw + 4, cy_label), color, -1)
-        cv2.putText(annotated, label, (x1 + 2, cy_label - 2),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
+            label += f"{state}"
+        
+        if label:
+            (lw, lh), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
+            cy_label = max(y1 - 4, lh + 4)
+            cv2.rectangle(annotated, (x1, cy_label - lh - 4), (x1 + lw + 4, cy_label), color, -1)
+            cv2.putText(annotated, label, (x1 + 2, cy_label - 2),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
 
         cv2.circle(annotated, (cx, cy), 4, color, -1)
 

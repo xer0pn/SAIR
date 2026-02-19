@@ -109,8 +109,8 @@ class ByteTrackVehicleTracker:
 
     def __init__(
         self,
-        track_activation_threshold: float = 0.25,
-        lost_track_buffer: int = 100,
+        track_activation_threshold: float = 0.2,
+        lost_track_buffer: int = 10,
         minimum_matching_threshold: float = 0.8,
         frame_rate: int = 30,
         movement_threshold: float = 25.0,
@@ -654,8 +654,8 @@ def create_tracker(algorithm: str = "bytetrack", config: Dict = None) -> object:
         )
     elif algorithm.lower() == "bytetrack":
         return ByteTrackVehicleTracker(
-            track_activation_threshold=config.get("track_activation_threshold", 0.25),
-            lost_track_buffer=config.get("lost_track_buffer", 100),
+            track_activation_threshold=config.get("track_activation_threshold", 0.2),
+            lost_track_buffer=config.get("lost_track_buffer", 10),
             minimum_matching_threshold=config.get("minimum_matching_threshold", 0.8),
             frame_rate=config.get("frame_rate", 30),
             movement_threshold=config.get("movement_threshold", 25.0),
