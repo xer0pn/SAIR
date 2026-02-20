@@ -1,9 +1,9 @@
-
 import React, { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, Video, AlertTriangle, Map, Menu, Bell, User, Settings, LogOut, BarChart3, Wifi, WifiOff, ChevronRight, Ambulance, Info, Siren, MapPin, Clock } from 'lucide-react';
+import { LayoutDashboard, Video, AlertTriangle, Map, Menu, Bell, User, Settings, LogOut, BarChart3, Wifi, WifiOff, ChevronRight, Ambulance, Info, Siren, MapPin, Clock, BellRing } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useIncidents } from '../context/IncidentContext';
+import { useAlerts } from '../context/AlertContext';
 import { IncidentSeverity, EmergencyDispatchStatus } from '../types';
 import { toast } from 'react-toastify';
 import { getSeverityToastConfig, playAlertSound, showPushNotification, isNotificationEnabled } from '../utils/notifications';
@@ -26,6 +26,7 @@ export const Layout: React.FC = () => {
   const location = useLocation();
   const { logout, user } = useAuth();
   const { activeIncidentsCount, isConnected, incidents, emergencyDispatches } = useIncidents();
+  const { activeAlertsCount } = useAlerts();
   const navigate = useNavigate();
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -78,7 +79,7 @@ export const Layout: React.FC = () => {
           <span className="text-sm text-slate-200">{latestIncident.type}</span>
           <span className="text-xs text-slate-400 mt-1">{latestIncident.description}</span>
           <div className="flex items-center gap-3 mt-2 text-xs text-slate-500">
-            <span className="flex items-center gap-1"><MapPin className="w-3 h-3" />{latestIncident.cameraId}</span>
+            <span className="flex items-center gap-1"><MapPin className="w-3 h-3" />{latestIncident.cameraLocation}</span>
             <span className="flex items-center gap-1"><Clock className="w-3 h-3" />{getRelativeTime(latestIncident.timestamp)}</span>
           </div>
         </div>,
@@ -102,7 +103,7 @@ export const Layout: React.FC = () => {
       if (config.pushNotification) {
         showPushNotification(
           `${getSeverityTitle(severity)} - ${latestIncident.type}`,
-          `${latestIncident.description} at ${latestIncident.cameraId}`,
+          `${latestIncident.description} at ${latestIncident.cameraLocation}`,
           { tag: `incident-${latestIncident.id}`, requireInteraction: true }
         );
       }
@@ -165,6 +166,7 @@ export const Layout: React.FC = () => {
     { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
     { to: '/surveillance', icon: Video, label: 'Live Surveillance' },
     { to: '/incidents', icon: AlertTriangle, label: 'Incidents' },
+    { to: '/alerts', icon: BellRing, label: 'System Alerts', badge: activeAlertsCount },
     { to: '/map', icon: Map, label: 'Traffic Map' },
     { to: '/analytics', icon: BarChart3, label: 'Analytics' },
     { to: '/settings', icon: Settings, label: 'Settings' },
@@ -217,6 +219,16 @@ export const Layout: React.FC = () => {
                 <>
                   <item.icon className={`w-5 h-5 shrink-0 transition-transform duration-300 ${isActive ? 'scale-110 drop-shadow-[0_0_5px_rgba(250,204,21,0.5)]' : 'group-hover:scale-110'}`} />
                   <span className="hidden lg:block ml-3 font-medium tracking-wide text-sm">{item.label}</span>
+                  {item.badge && item.badge > 0 && (
+                    <span className="hidden lg:flex ml-auto min-w-5 h-5 px-1.5 bg-red-500 rounded-full items-center justify-center text-[10px] font-bold text-white animate-pulse">
+                      {item.badge}
+                    </span>
+                  )}
+                  {item.badge && item.badge > 0 && (
+                    <span className="lg:hidden absolute -top-1 -right-1 min-w-5 h-5 px-1.5 bg-red-500 rounded-full flex items-center justify-center text-[10px] font-bold text-white border-2 border-[#050505] animate-pulse">
+                      {item.badge}
+                    </span>
+                  )}
                   {isActive && <div className="absolute right-2 w-1.5 h-1.5 rounded-full bg-yellow-400 shadow-[0_0_10px_#facc15]"></div>}
                 </>
               )}
@@ -354,7 +366,7 @@ export const Layout: React.FC = () => {
                                 <span className="text-xs font-medium text-white truncate">{incident.type}</span>
                               </div>
                               <div className="flex items-center gap-2 text-[11px] text-slate-500">
-                                <span>{incident.cameraId}</span>
+                                <span>{incident.cameraLocation}</span>
                                 <span>•</span>
                                 <span>{getRelativeTime(incident.timestamp)}</span>
                               </div>

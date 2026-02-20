@@ -145,7 +145,10 @@ export const IncidentLog: React.FC = () => {
                   <td className="px-6 py-4">
                     <div className="flex items-center text-sm text-slate-300">
                       <MapPin className="w-4 h-4 mr-2 text-slate-500" />
-                      {incident.cameraId}
+                      <div>
+                        <p className="font-medium">{incident.cameraLocation}</p>
+                        <p className="text-[10px] text-slate-500 font-mono">{incident.cameraId}</p>
+                      </div>
                     </div>
                   </td>
                   <td className="px-6 py-4">

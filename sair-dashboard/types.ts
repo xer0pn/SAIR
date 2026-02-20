@@ -36,6 +36,10 @@ export interface Camera {
 export interface Incident {
   id: string;
   cameraId: string;
+  cameraName: string;
+  cameraLocation: string;
+  latitude: number;
+  longitude: number;
   type: IncidentType;
   severity: IncidentSeverity;
   timestamp: string;
@@ -101,4 +105,46 @@ export interface EmergencyDispatch {
   estimatedArrivalMinutes: number;
   timestamp: string;
   notes?: string;
+}
+
+export enum SystemAlertType {
+  CAMERA_OFFLINE = 'camera_offline',
+  CAMERA_STREAM_ERROR = 'camera_stream_error',
+  SIGNAL_FAILURE = 'signal_failure',
+  AI_DETECTION_ERROR = 'ai_detection_error',
+  DATABASE_ERROR = 'database_error',
+  SERVER_WARNING = 'server_warning'
+}
+
+export enum SystemAlertSeverity {
+  INFO = 'info',
+  WARNING = 'warning',
+  CRITICAL = 'critical'
+}
+
+export enum SystemAlertStatus {
+  ACTIVE = 'active',
+  ACKNOWLEDGED = 'acknowledged',
+  RESOLVED = 'resolved'
+}
+
+export interface SystemAlert {
+  id: number;
+  alert_type: string;
+  severity: string;
+  source_id: string | null;
+  source_name: string | null;
+  message: string;
+  status: string;
+  timestamp: string;
+  acknowledged_at: string | null;
+  acknowledged_by: string | null;
+}
+
+export interface SystemAlertSummary {
+  total: number;
+  active: number;
+  critical: number;
+  warning: number;
+  acknowledged: number;
 }

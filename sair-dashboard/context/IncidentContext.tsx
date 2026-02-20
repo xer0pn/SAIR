@@ -1,7 +1,6 @@
-
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { Incident, IncidentSeverity, IncidentType, EmergencyDispatch } from '../types';
-import { getIncidents, resolveIncident as apiResolveIncident, Incident as ApiIncident, IncidentFilters } from '../services/api';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import { Incident, IncidentSeverity, IncidentType, EmergencyDispatch, Camera } from '../types';
+import { getIncidents, resolveIncident as apiResolveIncident, Incident as ApiIncident, IncidentFilters, getCameras } from '../services/api';
 import { socketService, WebSocketMessage } from '../services/socket';
 
 interface IncidentContextType {
@@ -20,8 +19,7 @@ interface IncidentContextType {
 
 const IncidentContext = createContext<IncidentContextType | undefined>(undefined);
 
-// Convert API incident to frontend Incident type
-function apiToIncident(apiInc: ApiIncident): Incident {
+function apiToIncident(apiInc: ApiIncident, camerasMap: Map<string, Camera>): Incident {
   const severityMap: Record<string, IncidentSeverity> = {
     low: IncidentSeverity.LOW,
     medium: IncidentSeverity.MEDIUM,
@@ -37,15 +35,21 @@ function apiToIncident(apiInc: ApiIncident): Incident {
     pedestrian: IncidentType.PEDESTRIAN,
   };
 
+  const camera = camerasMap.get(apiInc.camera_id);
+
   return {
     id: String(apiInc.id),
     cameraId: apiInc.camera_id,
+    cameraName: apiInc.camera_name || camera?.name || apiInc.camera_id,
+    cameraLocation: apiInc.camera_location || camera?.location || 'Unknown Location',
+    latitude: apiInc.latitude || camera?.coordinates?.lat || 0,
+    longitude: apiInc.longitude || camera?.coordinates?.lng || 0,
     type: typeMap[apiInc.incident_type?.toLowerCase()] || IncidentType.ACCIDENT,
     severity: severityMap[apiInc.severity?.toLowerCase()] || IncidentSeverity.MEDIUM,
     timestamp: apiInc.timestamp,
     description: `Lane ${apiInc.lane} - Confidence: ${(apiInc.confidence * 100).toFixed(0)}%`,
     resolved: apiInc.status === 'resolved',
-    thumbnailUrl: undefined, // Will use snapshot from stream when available
+    thumbnailUrl: undefined,
   };
 }
 
@@ -54,6 +58,7 @@ export const IncidentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [isLoading, setIsLoading] = useState(true);
   const [isConnected, setIsConnected] = useState(false);
   const [emergencyDispatches, setEmergencyDispatches] = useState<EmergencyDispatch[]>([]);
+  const camerasMapRef = useRef<Map<string, Camera>>(new Map());
 
   const activeIncidentsCount = incidents.filter(i => !i.resolved).length;
 
@@ -64,8 +69,25 @@ export const IncidentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const refreshIncidents = useCallback(async () => {
     try {
       setIsLoading(true);
-      const apiIncidents = await getIncidents();
-      setIncidents(apiIncidents.map(apiToIncident));
+      const [apiIncidents, apiCameras] = await Promise.all([
+        getIncidents(),
+        getCameras()
+      ]);
+      
+      const camMap = new Map<string, Camera>();
+      apiCameras.forEach(cam => {
+        camMap.set(cam.id, {
+          id: cam.id,
+          name: cam.name,
+          location: cam.location,
+          status: cam.status as any,
+          coordinates: { lat: cam.latitude, lng: cam.longitude },
+          feedUrl: cam.stream_url || ''
+        });
+      });
+      camerasMapRef.current = camMap;
+      
+      setIncidents(apiIncidents.map(inc => apiToIncident(inc, camMap)));
     } catch (error) {
       console.error('Failed to fetch incidents:', error);
     } finally {
@@ -78,7 +100,6 @@ export const IncidentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   const resolveIncident = useCallback(async (id: string) => {
-    // Optimistic update
     setIncidents((prev) =>
       prev.map((inc) => (inc.id === id ? { ...inc, resolved: true } : inc))
     );
@@ -87,7 +108,6 @@ export const IncidentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       await apiResolveIncident(Number(id));
     } catch (error) {
       console.error('Failed to resolve incident:', error);
-      // Revert on error
       setIncidents((prev) =>
         prev.map((inc) => (inc.id === id ? { ...inc, resolved: false } : inc))
       );
@@ -102,7 +122,7 @@ export const IncidentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     try {
       setIsLoading(true);
       const apiIncidents = await getIncidents(filters);
-      setIncidents(apiIncidents.map(apiToIncident));
+      setIncidents(apiIncidents.map(inc => apiToIncident(inc, camerasMapRef.current)));
     } catch (error) {
       console.error('Failed to fetch incidents with filters:', error);
     } finally {
@@ -110,17 +130,16 @@ export const IncidentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   }, []);
 
-  // Handle WebSocket messages
   const handleMessage = useCallback((message: WebSocketMessage) => {
     if (message.type === 'incident') {
       const apiInc = message.data as ApiIncident;
-      setIncidents(prev => [apiToIncident(apiInc), ...prev]);
+      setIncidents(prev => [apiToIncident(apiInc, camerasMapRef.current), ...prev]);
     } else if (message.type === 'incident_resolved') {
       const { id } = message.data as { id: number };
       setIncidents(prev => prev.map(inc => inc.id === String(id) ? { ...inc, resolved: true } : inc));
     } else if (message.type === 'incident_update') {
       const data = message.data as ApiIncident;
-      setIncidents(prev => prev.map(inc => inc.id === String(data.id) ? apiToIncident(data) : inc));
+      setIncidents(prev => prev.map(inc => inc.id === String(data.id) ? apiToIncident(data, camerasMapRef.current) : inc));
     } else if (message.type === 'emergency_dispatched') {
       const dispatch = message.data as EmergencyDispatch;
       setEmergencyDispatches(prev => [dispatch, ...prev]);
@@ -130,7 +149,6 @@ export const IncidentProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   useEffect(() => {
     refreshIncidents();
 
-    // WebSocket is managed by CameraContext, just subscribe to messages
     const unsubMsg = socketService.onMessage(handleMessage);
     const unsubConnect = socketService.onConnect(() => setIsConnected(true));
     const unsubDisconnect = socketService.onDisconnect(() => setIsConnected(false));

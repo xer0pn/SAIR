@@ -17,7 +17,11 @@ from core.database import Database
 from detection.vehicle_detector import VehicleDetector
 from detection.vehicle_tracker import VehicleTracker
 from detection.bytetrack_tracker import ByteTrackVehicleTracker, create_tracker
-from detection.lane_detector import LaneDetector, PerspectiveLaneDetector, LaneCalibrator
+from detection.lane_detector import (
+    LaneDetector,
+    PerspectiveLaneDetector,
+    LaneCalibrator,
+)
 from detection.accident_detector import AccidentDetector, AccidentEvent
 from detection.zone_occupancy import ZoneOccupancyDetector
 
@@ -30,7 +34,7 @@ class SAIREngine:
         video_source: VideoSource,
         hardware_output: HardwareOutput,
         database: Database,
-        config: Dict[str, Any]
+        config: Dict[str, Any],
     ):
         """Initialize SAIR engine.
 
@@ -46,80 +50,84 @@ class SAIREngine:
         self.config = config
 
         # Initialize detection components
-        detection_config = config.get('detection', {})
+        detection_config = config.get("detection", {})
         self.detector = VehicleDetector(
-            model_name=detection_config.get('model', 'yolov5n'),
-            confidence_threshold=detection_config.get('confidence_threshold', 0.5)
+            model_name=detection_config.get("model", "yolov5n"),
+            confidence_threshold=detection_config.get("confidence_threshold", 0.5),
         )
 
         # Get tracking parameters from config (with sensible defaults)
-        tracking_config = config.get('tracking', {})
+        tracking_config = config.get("tracking", {})
 
         # Select tracker algorithm: "bytetrack" (better for congestion) or "centroid" (original)
-        tracking_algorithm = tracking_config.get('algorithm', 'bytetrack')
+        tracking_algorithm = tracking_config.get("algorithm", "bytetrack")
         self.tracker = create_tracker(tracking_algorithm, tracking_config)
         print(f"[SAIR] Using {tracking_algorithm} tracker")
 
-        lanes_config = config.get('lanes', {})
-        video_config = config.get('video', {})
+        lanes_config = config.get("lanes", {})
+        video_config = config.get("video", {})
 
         # Lane detection mode
-        self.use_auto_lanes = lanes_config.get('auto_detect', False)
+        self.use_auto_lanes = lanes_config.get("auto_detect", False)
         self.calibration_mode = False
         self.lane_calibrator = None
 
         if self.use_auto_lanes:
             # Use calibration at startup - analyze first N frames then use static lanes
-            calibration_frames = lanes_config.get('calibration_frames', 30)
+            calibration_frames = lanes_config.get("calibration_frames", 30)
             # Detection mode for lane calibration:
             # - "hybrid": Best for most cases, combines all strategies
             # - "edges": Best for overhead cameras with visible barriers/walls
             # - "vehicles": Best for busy roads where vehicles cluster in lanes
             # - "markings": Traditional lane marking detection
-            detection_mode = lanes_config.get('detection_mode', 'hybrid')
+            detection_mode = lanes_config.get("detection_mode", "hybrid")
             self.lane_calibrator = LaneCalibrator(
-                num_lanes=lanes_config.get('num_lanes', 3),
+                num_lanes=lanes_config.get("num_lanes", 3),
                 calibration_frames=calibration_frames,
-                frame_width=video_config.get('frame_width', 640),
-                frame_height=video_config.get('frame_height', 480),
-                detection_mode=detection_mode
+                frame_width=video_config.get("frame_width", 640),
+                frame_height=video_config.get("frame_height", 480),
+                detection_mode=detection_mode,
             )
             self.calibration_mode = True
             # Start with fallback boundaries, will be updated after calibration
             self.lane_detector = LaneDetector(
-                num_lanes=lanes_config.get('num_lanes', 3),
-                boundaries=lanes_config.get('boundaries'),
-                frame_width=video_config.get('frame_width', 640)
+                num_lanes=lanes_config.get("num_lanes", 3),
+                boundaries=lanes_config.get("boundaries"),
+                frame_width=video_config.get("frame_width", 640),
             )
         else:
             # Use static lane boundaries from config
             self.lane_detector = LaneDetector(
-                num_lanes=lanes_config.get('num_lanes', 3),
-                boundaries=lanes_config.get('boundaries'),
-                frame_width=video_config.get('frame_width', 640)
+                num_lanes=lanes_config.get("num_lanes", 3),
+                boundaries=lanes_config.get("boundaries"),
+                frame_width=video_config.get("frame_width", 640),
             )
 
         self.accident_detector = AccidentDetector(
-            stationary_threshold=detection_config.get('stationary_threshold_seconds', 60),
-            min_confidence=detection_config.get('confidence_threshold', 0.5)
+            stationary_threshold=detection_config.get(
+                "stationary_threshold_seconds", 60
+            ),
+            min_confidence=detection_config.get("confidence_threshold", 0.5),
         )
 
         # Zone-based occupancy detector — runs in parallel with the tracker-based
         # accident detector.  It is immune to ID swaps because it only cares about
         # *where* centroids are, not *which* vehicle they belong to.
-        zone_config = config.get('zones', {})
+        zone_config = config.get("zones", {})
         self.zone_detector = ZoneOccupancyDetector(
-            num_lanes=lanes_config.get('num_lanes', 3),
-            lane_boundaries=lanes_config.get('boundaries', [0.33, 0.66]),
-            frame_width=video_config.get('frame_width', 640),
-            frame_height=video_config.get('frame_height', 480),
-            zones_per_lane=zone_config.get('zones_per_lane', 4),
-            stationary_threshold=detection_config.get('stationary_threshold_seconds', 60),
-            jam_threshold=zone_config.get('jam_threshold', 3),
-            jam_resolution_grace=zone_config.get('jam_resolution_grace', 30.0),
-            occupancy_gap_tolerance=zone_config.get('occupancy_gap_tolerance', 3.0),
+            num_lanes=lanes_config.get("num_lanes", 3),
+            lane_boundaries=lanes_config.get("boundaries", [0.33, 0.66]),
+            frame_width=video_config.get("frame_width", 640),
+            frame_height=video_config.get("frame_height", 480),
+            zones_per_lane=zone_config.get("zones_per_lane", 4),
+            stationary_threshold=detection_config.get(
+                "stationary_threshold_seconds", 60
+            ),
+            jam_threshold=zone_config.get("jam_threshold", 3),
+            jam_resolution_grace=zone_config.get("jam_resolution_grace", 30.0),
+            occupancy_gap_tolerance=zone_config.get("occupancy_gap_tolerance", 3.0),
         )
-        self.show_zones = zone_config.get('show_zones', True)
+        self.show_zones = zone_config.get("show_zones", True)
 
         # State
         self.running = False
@@ -133,15 +141,19 @@ class SAIREngine:
         self.on_status_callback: Optional[Callable[[Dict[str, Any]], None]] = None
 
         # Dashboard streaming configuration
-        dashboard_config = config.get('dashboard', {})
-        self.stream_to_dashboard = dashboard_config.get('stream_to_dashboard', False)
-        self.dashboard_url = dashboard_config.get('dashboard_url', 'http://localhost:3000')
-        self.dashboard_camera_id = dashboard_config.get('camera_id', 'CAM-2801')
+        dashboard_config = config.get("dashboard", {})
+        self.stream_to_dashboard = dashboard_config.get("stream_to_dashboard", False)
+        self.dashboard_url = dashboard_config.get(
+            "dashboard_url", "http://localhost:3000"
+        )
+        self.dashboard_camera_id = dashboard_config.get("camera_id", "CAM-2801")
         self.last_stream_time = 0
         self.stream_interval = 0.066  # ~15 FPS to dashboard (adjust as needed)
 
         if self.stream_to_dashboard:
-            print(f"[SAIR] Dashboard streaming enabled: {self.dashboard_url}/api/cameras/{self.dashboard_camera_id}/frame")
+            print(
+                f"[SAIR] Dashboard streaming enabled: {self.dashboard_url}/api/cameras/{self.dashboard_camera_id}/frame"
+            )
 
     def process_frame(self, frame: np.ndarray) -> Tuple[np.ndarray, Dict[str, Any]]:
         """Process a single frame through the detection pipeline.
@@ -201,39 +213,35 @@ class SAIREngine:
 
         # Get lane status
         lane_status = self.lane_detector.get_lane_status(
-            tracked,
-            stationary_threshold=self.accident_detector.stationary_threshold
+            tracked, stationary_threshold=self.accident_detector.stationary_threshold
         )
 
         # Build status dictionary
-        all_accident_dicts = (
-            self.accident_detector.to_dict_list()
-            + [
-                {
-                    'id': a.id,
-                    'vehicle_id': a.vehicle_id,
-                    'lane': a.lane,
-                    'confidence': a.confidence,
-                    'duration_seconds': a.duration_seconds,
-                    'severity': a.severity,
-                    'timestamp': a.timestamp,
-                    'vehicle_class': a.vehicle_class,
-                    'bbox': a.bbox,
-                    'centroid': a.centroid,
-                }
-                for a in self.zone_detector.active_accidents.values()
-                if a.lane not in tracker_lanes
-            ]
-        )
+        all_accident_dicts = self.accident_detector.to_dict_list() + [
+            {
+                "id": a.id,
+                "vehicle_id": a.vehicle_id,
+                "lane": a.lane,
+                "confidence": a.confidence,
+                "duration_seconds": a.duration_seconds,
+                "severity": a.severity,
+                "timestamp": a.timestamp,
+                "vehicle_class": a.vehicle_class,
+                "bbox": a.bbox,
+                "centroid": a.centroid,
+            }
+            for a in self.zone_detector.active_accidents.values()
+            if a.lane not in tracker_lanes
+        ]
         status = {
-            'timestamp': datetime.now().isoformat(),
-            'frame_count': self.frame_count,
-            'fps': self.fps,
-            'vehicles_detected': len(detections),
-            'vehicles_tracked': len(tracked),
-            'accidents': all_accident_dicts,
-            'lane_status': lane_status,
-            'has_accident': len(accidents) > 0,
+            "timestamp": datetime.now().isoformat(),
+            "frame_count": self.frame_count,
+            "fps": self.fps,
+            "vehicles_detected": len(detections),
+            "vehicles_tracked": len(tracked),
+            "accidents": all_accident_dicts,
+            "lane_status": lane_status,
+            "has_accident": len(accidents) > 0,
         }
 
         # Annotate frame
@@ -260,7 +268,7 @@ class SAIREngine:
         frame: np.ndarray,
         tracked: list,
         accidents: list,
-        lane_status: Dict[int, str]
+        lane_status: Dict[int, str],
     ) -> np.ndarray:
         """Draw annotations on frame."""
         annotated = frame.copy()
@@ -278,15 +286,18 @@ class SAIREngine:
             cx, cy = vehicle.centroid
 
             # Color based on stationary status
-            if vehicle.stationary_duration > self.accident_detector.stationary_threshold:
-                color = (0, 0, 255)    # red — accident threshold exceeded
+            if (
+                vehicle.stationary_duration
+                > self.accident_detector.stationary_threshold
+            ):
+                color = (0, 0, 255)  # red — accident threshold exceeded
             elif vehicle.is_stationary:
                 color = (0, 165, 255)  # orange — stationary but under threshold
             else:
-                color = (0, 255, 0)    # green — moving
+                color = (0, 255, 0)  # green — moving
 
             # Draw segmentation mask overlay when available (seg model only)
-            mask = getattr(vehicle, 'mask', None)
+            mask = getattr(vehicle, "mask", None)
             if mask is not None:
                 overlay = annotated.copy()
                 overlay[mask > 0] = color
@@ -306,9 +317,7 @@ class SAIREngine:
                 label += f" {vehicle.stationary_duration:.0f}s"
 
             cv2.putText(
-                annotated, label,
-                (x1, y1 - 5),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2
+                annotated, label, (x1, y1 - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2
             )
 
             # Draw centroid dot
@@ -321,7 +330,10 @@ class SAIREngine:
                 annotated,
                 f"ACCIDENT DETECTED - {len(accidents)} incident(s)",
                 (10, 40),
-                cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2
+                cv2.FONT_HERSHEY_SIMPLEX,
+                1,
+                (255, 255, 255),
+                2,
             )
 
         # Draw FPS
@@ -329,19 +341,40 @@ class SAIREngine:
             annotated,
             f"FPS: {self.fps:.1f}",
             (frame.shape[1] - 100, frame.shape[0] - 10),
-            cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.5,
+            (255, 255, 255),
+            1,
         )
 
         # Draw calibration status if still calibrating
         if self.calibration_mode and self.lane_calibrator:
-            progress = self.lane_calibrator.frames_analyzed / self.lane_calibrator.calibration_frames
-            cv2.rectangle(annotated, (10, frame.shape[0] - 40), (210, frame.shape[0] - 10), (0, 0, 0), -1)
-            cv2.rectangle(annotated, (10, frame.shape[0] - 40), (int(10 + 200 * progress), frame.shape[0] - 10), (0, 255, 255), -1)
+            progress = (
+                self.lane_calibrator.frames_analyzed
+                / self.lane_calibrator.calibration_frames
+            )
+            cv2.rectangle(
+                annotated,
+                (10, frame.shape[0] - 40),
+                (210, frame.shape[0] - 10),
+                (0, 0, 0),
+                -1,
+            )
+            cv2.rectangle(
+                annotated,
+                (10, frame.shape[0] - 40),
+                (int(10 + 200 * progress), frame.shape[0] - 10),
+                (0, 255, 255),
+                -1,
+            )
             cv2.putText(
                 annotated,
                 f"Calibrating lanes... {int(progress * 100)}%",
                 (15, frame.shape[0] - 20),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 0), 1
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.4,
+                (0, 0, 0),
+                1,
             )
 
         return annotated
@@ -355,28 +388,39 @@ class SAIREngine:
         print(f"  Duration: {accident.duration_seconds:.0f}s")
 
         # Send to hardware
-        self.output.send_status({
-            'accident': True,
-            'lane': accident.lane,
-            'confidence': accident.confidence,
-            'timestamp': accident.timestamp
-        })
+        self.output.send_status(
+            {
+                "accident": True,
+                "lane": accident.lane,
+                "confidence": accident.confidence,
+                "timestamp": accident.timestamp,
+            }
+        )
 
         # Log to database
-        self.db.log_incident({
-            'camera_id': self.config.get('camera_id', 'CAM-001'),
-            'incident_type': 'accident',
-            'severity': accident.severity,
-            'lane': accident.lane,
-            'confidence': accident.confidence,
-            'duration_seconds': int(accident.duration_seconds),
-            'timestamp': accident.timestamp,
-            'metadata': {
-                'vehicle_class': accident.vehicle_class,
-                'vehicle_id': accident.vehicle_id,
-                'bbox': accident.bbox
+        dashboard_config = self.config.get("dashboard", {})
+        self.db.log_incident(
+            {
+                "camera_id": dashboard_config.get(
+                    "camera_id", self.config.get("camera_id", "CAM-001")
+                ),
+                "camera_name": dashboard_config.get("camera_name"),
+                "camera_location": dashboard_config.get("camera_location"),
+                "latitude": dashboard_config.get("latitude"),
+                "longitude": dashboard_config.get("longitude"),
+                "incident_type": "accident",
+                "severity": accident.severity,
+                "lane": accident.lane,
+                "confidence": accident.confidence,
+                "duration_seconds": int(accident.duration_seconds),
+                "timestamp": accident.timestamp,
+                "metadata": {
+                    "vehicle_class": accident.vehicle_class,
+                    "vehicle_id": accident.vehicle_id,
+                    "bbox": accident.bbox,
+                },
             }
-        })
+        )
 
         # Trigger callback
         if self.on_accident_callback:
@@ -384,29 +428,31 @@ class SAIREngine:
 
     def _stream_frame_to_dashboard(self, frame: np.ndarray) -> None:
         """Stream processed frame to dashboard via HTTP POST.
-        
+
         Args:
             frame: Annotated BGR image to stream
         """
         try:
             # Encode frame as JPEG
-            ret, buffer = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+            ret, buffer = cv2.imencode(
+                ".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80]
+            )
             if not ret:
                 return
-            
+
             # Create file-like object
             jpeg_bytes = BytesIO(buffer.tobytes())
-            
+
             # POST to dashboard
             url = f"{self.dashboard_url}/api/cameras/{self.dashboard_camera_id}/frame"
-            files = {'file': ('frame.jpg', jpeg_bytes, 'image/jpeg')}
-            
+            files = {"file": ("frame.jpg", jpeg_bytes, "image/jpeg")}
+
             # Non-blocking upload with short timeout
             response = requests.post(url, files=files, timeout=0.5)
-            
+
             if response.status_code != 200:
                 print(f"[Stream] Failed to upload frame: {response.status_code}")
-                
+
         except requests.exceptions.Timeout:
             # Skip frame if upload is too slow
             pass
@@ -416,9 +462,7 @@ class SAIREngine:
                 print(f"[Stream] Error uploading frame: {e}")
 
     def run(
-        self,
-        display: bool = True,
-        window_name: str = "SAIR - Accident Detection"
+        self, display: bool = True, window_name: str = "SAIR - Accident Detection"
     ) -> None:
         """Run the main detection loop.
 
@@ -465,10 +509,10 @@ class SAIREngine:
                 if display:
                     cv2.imshow(window_name, annotated)
                     key = cv2.waitKey(1) & 0xFF
-                    if key == ord('q'):
+                    if key == ord("q"):
                         print("[SAIR] Quit requested")
                         break
-                    elif key == ord('r'):
+                    elif key == ord("r"):
                         print("[SAIR] Resetting tracker and zone detector")
                         self.tracker.clear()
                         self.accident_detector.clear()
@@ -490,10 +534,10 @@ class SAIREngine:
     def get_status(self) -> Dict[str, Any]:
         """Get current engine status."""
         return {
-            'running': self.running,
-            'frame_count': self.frame_count,
-            'fps': self.fps,
-            'active_accidents': self.accident_detector.to_dict_list(),
-            'lane_status': self.current_lane_status,
-            'tracked_vehicles': len(self.tracker.vehicles)
+            "running": self.running,
+            "frame_count": self.frame_count,
+            "fps": self.fps,
+            "active_accidents": self.accident_detector.to_dict_list(),
+            "lane_status": self.current_lane_status,
+            "tracked_vehicles": len(self.tracker.vehicles),
         }

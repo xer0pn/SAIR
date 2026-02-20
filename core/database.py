@@ -12,6 +12,7 @@ import os
 
 try:
     from supabase import create_client, Client
+
     SUPABASE_AVAILABLE = True
 except ImportError:
     SUPABASE_AVAILABLE = False
@@ -42,9 +43,7 @@ class Database(ABC):
 
     @abstractmethod
     def get_incidents(
-        self,
-        limit: int = 50,
-        status: Optional[str] = None
+        self, limit: int = 50, status: Optional[str] = None
     ) -> List[Dict[str, Any]]:
         """Get incidents from database.
 
@@ -115,7 +114,7 @@ class SQLiteDatabase(Database):
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
 
-        cursor.execute('''
+        cursor.execute("""
             CREATE TABLE IF NOT EXISTS incidents (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 camera_id TEXT NOT NULL,
@@ -130,20 +129,20 @@ class SQLiteDatabase(Database):
                 metadata TEXT,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP
             )
-        ''')
+        """)
 
         # Create index for faster queries
-        cursor.execute('''
+        cursor.execute("""
             CREATE INDEX IF NOT EXISTS idx_incidents_status
             ON incidents(status)
-        ''')
-        cursor.execute('''
+        """)
+        cursor.execute("""
             CREATE INDEX IF NOT EXISTS idx_incidents_timestamp
             ON incidents(timestamp DESC)
-        ''')
+        """)
 
         # Cameras table
-        cursor.execute('''
+        cursor.execute("""
             CREATE TABLE IF NOT EXISTS cameras (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
@@ -154,19 +153,19 @@ class SQLiteDatabase(Database):
                 stream_url TEXT,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP
             )
-        ''')
+        """)
 
         # Settings table
-        cursor.execute('''
+        cursor.execute("""
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL,
                 updated_at TEXT DEFAULT CURRENT_TIMESTAMP
             )
-        ''')
+        """)
 
         # Traffic stats table
-        cursor.execute('''
+        cursor.execute("""
             CREATE TABLE IF NOT EXISTS traffic_stats (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 timestamp TEXT NOT NULL,
@@ -175,15 +174,15 @@ class SQLiteDatabase(Database):
                 avg_speed REAL,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP
             )
-        ''')
+        """)
 
-        cursor.execute('''
+        cursor.execute("""
             CREATE INDEX IF NOT EXISTS idx_traffic_stats_timestamp
             ON traffic_stats(timestamp DESC)
-        ''')
+        """)
 
         # Signals table
-        cursor.execute('''
+        cursor.execute("""
             CREATE TABLE IF NOT EXISTS signals (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
@@ -201,7 +200,7 @@ class SQLiteDatabase(Database):
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                 updated_at TEXT DEFAULT CURRENT_TIMESTAMP
             )
-        ''')
+        """)
 
         conn.commit()
         conn.close()
@@ -210,7 +209,7 @@ class SQLiteDatabase(Database):
         """Convert a database row to dictionary."""
         result = dict(zip(columns, row))
         # Parse JSON fields
-        for json_field in ['metadata', 'schedule']:
+        for json_field in ["metadata", "schedule"]:
             if result.get(json_field):
                 try:
                     result[json_field] = json.loads(result[json_field])
@@ -223,25 +222,33 @@ class SQLiteDatabase(Database):
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
 
-            metadata = incident.get('metadata')
+            metadata = incident.get("metadata")
             if metadata and isinstance(metadata, dict):
                 metadata = json.dumps(metadata)
 
-            cursor.execute('''
+            cursor.execute(
+                """
                 INSERT INTO incidents
-                (camera_id, incident_type, severity, lane, confidence,
+                (camera_id, camera_name, camera_location, latitude, longitude,
+                 incident_type, severity, lane, confidence,
                  duration_seconds, timestamp, metadata)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ''', (
-                incident.get('camera_id', 'CAM-001'),
-                incident.get('incident_type', 'accident'),
-                incident.get('severity', 'medium'),
-                incident.get('lane', 0),
-                incident.get('confidence', 0.0),
-                incident.get('duration_seconds', 0),
-                incident.get('timestamp', datetime.now().isoformat()),
-                metadata
-            ))
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+                (
+                    incident.get("camera_id", "CAM-001"),
+                    incident.get("camera_name"),
+                    incident.get("camera_location"),
+                    incident.get("latitude"),
+                    incident.get("longitude"),
+                    incident.get("incident_type", "accident"),
+                    incident.get("severity", "medium"),
+                    incident.get("lane", 0),
+                    incident.get("confidence", 0.0),
+                    incident.get("duration_seconds", 0),
+                    incident.get("timestamp", datetime.now().isoformat()),
+                    metadata,
+                ),
+            )
 
             incident_id = cursor.lastrowid
             conn.commit()
@@ -253,27 +260,31 @@ class SQLiteDatabase(Database):
             return None
 
     def get_incidents(
-        self,
-        limit: int = 50,
-        status: Optional[str] = None
+        self, limit: int = 50, status: Optional[str] = None
     ) -> List[Dict[str, Any]]:
         try:
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
 
             if status:
-                cursor.execute('''
+                cursor.execute(
+                    """
                     SELECT * FROM incidents
                     WHERE status = ?
                     ORDER BY timestamp DESC
                     LIMIT ?
-                ''', (status, limit))
+                """,
+                    (status, limit),
+                )
             else:
-                cursor.execute('''
+                cursor.execute(
+                    """
                     SELECT * FROM incidents
                     ORDER BY timestamp DESC
                     LIMIT ?
-                ''', (limit,))
+                """,
+                    (limit,),
+                )
 
             rows = cursor.fetchall()
             incidents = [self._row_to_dict(row, cursor) for row in rows]
@@ -293,7 +304,7 @@ class SQLiteDatabase(Database):
             set_clauses = []
             values = []
             for key, value in updates.items():
-                if key == 'metadata' and isinstance(value, dict):
+                if key == "metadata" and isinstance(value, dict):
                     value = json.dumps(value)
                 set_clauses.append(f"{key} = ?")
                 values.append(value)
@@ -312,14 +323,14 @@ class SQLiteDatabase(Database):
             return False
 
     def get_active_incidents(self) -> List[Dict[str, Any]]:
-        return self.get_incidents(status='active')
+        return self.get_incidents(status="active")
 
     def resolve_incident(self, incident_id: int) -> bool:
         """Mark an incident as resolved."""
-        return self.update_incident(incident_id, {
-            'status': 'resolved',
-            'resolved_at': datetime.now().isoformat()
-        })
+        return self.update_incident(
+            incident_id,
+            {"status": "resolved", "resolved_at": datetime.now().isoformat()},
+        )
 
     # ==================== Camera Methods ====================
 
@@ -328,7 +339,7 @@ class SQLiteDatabase(Database):
         try:
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
-            cursor.execute('SELECT * FROM cameras ORDER BY name')
+            cursor.execute("SELECT * FROM cameras ORDER BY name")
             rows = cursor.fetchall()
             cameras = [self._row_to_dict(row, cursor) for row in rows]
             conn.close()
@@ -342,7 +353,7 @@ class SQLiteDatabase(Database):
         try:
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
-            cursor.execute('SELECT * FROM cameras WHERE id = ?', (camera_id,))
+            cursor.execute("SELECT * FROM cameras WHERE id = ?", (camera_id,))
             row = cursor.fetchone()
             conn.close()
             return self._row_to_dict(row, cursor) if row else None
@@ -355,18 +366,21 @@ class SQLiteDatabase(Database):
         try:
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
-            cursor.execute('''
+            cursor.execute(
+                """
                 INSERT INTO cameras (id, name, location, status, latitude, longitude, stream_url)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
-            ''', (
-                camera.get('id'),
-                camera.get('name'),
-                camera.get('location'),
-                camera.get('status', 'offline'),
-                camera.get('latitude'),
-                camera.get('longitude'),
-                camera.get('stream_url', '')
-            ))
+            """,
+                (
+                    camera.get("id"),
+                    camera.get("name"),
+                    camera.get("location"),
+                    camera.get("status", "offline"),
+                    camera.get("latitude"),
+                    camera.get("longitude"),
+                    camera.get("stream_url", ""),
+                ),
+            )
             conn.commit()
             conn.close()
             return True
@@ -400,7 +414,7 @@ class SQLiteDatabase(Database):
         try:
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
-            cursor.execute('DELETE FROM cameras WHERE id = ?', (camera_id,))
+            cursor.execute("DELETE FROM cameras WHERE id = ?", (camera_id,))
             conn.commit()
             success = cursor.rowcount > 0
             conn.close()
@@ -416,7 +430,7 @@ class SQLiteDatabase(Database):
         try:
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
-            cursor.execute('SELECT key, value FROM settings')
+            cursor.execute("SELECT key, value FROM settings")
             rows = cursor.fetchall()
             conn.close()
             settings = {}
@@ -440,11 +454,20 @@ class SQLiteDatabase(Database):
                     value = json.dumps(value)
                 else:
                     value = str(value)
-                cursor.execute('''
+                cursor.execute(
+                    """
                     INSERT INTO settings (key, value, updated_at)
                     VALUES (?, ?, ?)
                     ON CONFLICT(key) DO UPDATE SET value = ?, updated_at = ?
-                ''', (key, value, datetime.now().isoformat(), value, datetime.now().isoformat()))
+                """,
+                    (
+                        key,
+                        value,
+                        datetime.now().isoformat(),
+                        value,
+                        datetime.now().isoformat(),
+                    ),
+                )
             conn.commit()
             conn.close()
             return True
@@ -459,15 +482,18 @@ class SQLiteDatabase(Database):
         try:
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
-            cursor.execute('''
+            cursor.execute(
+                """
                 INSERT INTO traffic_stats (timestamp, camera_id, vehicle_count, avg_speed)
                 VALUES (?, ?, ?, ?)
-            ''', (
-                stats.get('timestamp', datetime.now().isoformat()),
-                stats.get('camera_id'),
-                stats.get('vehicle_count', 0),
-                stats.get('avg_speed')
-            ))
+            """,
+                (
+                    stats.get("timestamp", datetime.now().isoformat()),
+                    stats.get("camera_id"),
+                    stats.get("vehicle_count", 0),
+                    stats.get("avg_speed"),
+                ),
+            )
             stats_id = cursor.lastrowid
             conn.commit()
             conn.close()
@@ -476,26 +502,34 @@ class SQLiteDatabase(Database):
             print(f"[SQLiteDB] Error logging traffic stats: {e}")
             return None
 
-    def get_traffic_stats(self, hours: int = 24, camera_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    def get_traffic_stats(
+        self, hours: int = 24, camera_id: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
         """Get traffic stats for the last N hours."""
         try:
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
-            
+
             if camera_id:
-                cursor.execute('''
+                cursor.execute(
+                    """
                     SELECT * FROM traffic_stats 
                     WHERE camera_id = ? 
                     ORDER BY timestamp DESC 
                     LIMIT ?
-                ''', (camera_id, hours * 6))  # Assuming ~6 entries per hour
+                """,
+                    (camera_id, hours * 6),
+                )  # Assuming ~6 entries per hour
             else:
-                cursor.execute('''
+                cursor.execute(
+                    """
                     SELECT * FROM traffic_stats 
                     ORDER BY timestamp DESC 
                     LIMIT ?
-                ''', (hours * 6,))
-            
+                """,
+                    (hours * 6,),
+                )
+
             rows = cursor.fetchall()
             stats = [self._row_to_dict(row, cursor) for row in rows]
             conn.close()
@@ -511,7 +545,7 @@ class SQLiteDatabase(Database):
         try:
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
-            cursor.execute('SELECT * FROM signals ORDER BY name')
+            cursor.execute("SELECT * FROM signals ORDER BY name")
             rows = cursor.fetchall()
             signals = [self._row_to_dict(row, cursor) for row in rows]
             conn.close()
@@ -525,7 +559,7 @@ class SQLiteDatabase(Database):
         try:
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
-            cursor.execute('SELECT * FROM signals WHERE id = ?', (signal_id,))
+            cursor.execute("SELECT * FROM signals WHERE id = ?", (signal_id,))
             row = cursor.fetchone()
             conn.close()
             return self._row_to_dict(row, cursor) if row else None
@@ -538,27 +572,30 @@ class SQLiteDatabase(Database):
         try:
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
-            cursor.execute('''
+            cursor.execute(
+                """
                 INSERT INTO signals (
                     id, name, location, latitude, longitude, status, mode, 
                     esp32_url, green_duration, yellow_duration, red_duration, 
                     last_cycle_change, schedule
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ''', (
-                signal.get('id'),
-                signal.get('name'),
-                signal.get('location'),
-                signal.get('latitude'),
-                signal.get('longitude'),
-                signal.get('status', 'GREEN'),
-                signal.get('mode', 'AUTO'),
-                signal.get('esp32_url', ''),
-                signal.get('green_duration', 30),
-                signal.get('yellow_duration', 5),
-                signal.get('red_duration', 30),
-                signal.get('last_cycle_change', datetime.now().isoformat()),
-                json.dumps(signal.get('schedule', []))
-            ))
+            """,
+                (
+                    signal.get("id"),
+                    signal.get("name"),
+                    signal.get("location"),
+                    signal.get("latitude"),
+                    signal.get("longitude"),
+                    signal.get("status", "GREEN"),
+                    signal.get("mode", "AUTO"),
+                    signal.get("esp32_url", ""),
+                    signal.get("green_duration", 30),
+                    signal.get("yellow_duration", 5),
+                    signal.get("red_duration", 30),
+                    signal.get("last_cycle_change", datetime.now().isoformat()),
+                    json.dumps(signal.get("schedule", [])),
+                ),
+            )
             conn.commit()
             conn.close()
             return True
@@ -571,11 +608,11 @@ class SQLiteDatabase(Database):
         try:
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
-            updates['updated_at'] = datetime.now().isoformat()
+            updates["updated_at"] = datetime.now().isoformat()
             set_clauses = []
             values = []
             for key, value in updates.items():
-                if key == 'schedule' and isinstance(value, (list, dict)):
+                if key == "schedule" and isinstance(value, (list, dict)):
                     value = json.dumps(value)
                 set_clauses.append(f"{key} = ?")
                 values.append(value)
@@ -595,7 +632,7 @@ class SQLiteDatabase(Database):
         try:
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
-            cursor.execute('DELETE FROM signals WHERE id = ?', (signal_id,))
+            cursor.execute("DELETE FROM signals WHERE id = ?", (signal_id,))
             conn.commit()
             success = cursor.rowcount > 0
             conn.close()
@@ -634,25 +671,29 @@ class SupabaseDatabase(Database):
     def log_incident(self, incident: Dict[str, Any]) -> Optional[int]:
         try:
             data = {
-                'camera_id': incident.get('camera_id', 'CAM-001'),
-                'incident_type': incident.get('incident_type', 'accident'),
-                'severity': incident.get('severity', 'medium'),
-                'lane': incident.get('lane', 0),
-                'confidence': incident.get('confidence', 0.0),
-                'duration_seconds': incident.get('duration_seconds', 0),
-                'timestamp': incident.get('timestamp', datetime.now().isoformat()),
-                'status': 'active',
+                "camera_id": incident.get("camera_id", "CAM-001"),
+                "camera_name": incident.get("camera_name"),
+                "camera_location": incident.get("camera_location"),
+                "latitude": incident.get("latitude"),
+                "longitude": incident.get("longitude"),
+                "incident_type": incident.get("incident_type", "accident"),
+                "severity": incident.get("severity", "medium"),
+                "lane": incident.get("lane", 0),
+                "confidence": incident.get("confidence", 0.0),
+                "duration_seconds": incident.get("duration_seconds", 0),
+                "timestamp": incident.get("timestamp", datetime.now().isoformat()),
+                "status": "active",
             }
 
             # Handle metadata (Supabase accepts JSONB directly)
-            metadata = incident.get('metadata')
+            metadata = incident.get("metadata")
             if metadata:
-                data['metadata'] = metadata
+                data["metadata"] = metadata
 
             response = self.client.table("incidents").insert(data).execute()
 
             if response.data and len(response.data) > 0:
-                return response.data[0].get('id')
+                return response.data[0].get("id")
             return None
 
         except Exception as e:
@@ -660,17 +701,15 @@ class SupabaseDatabase(Database):
             return None
 
     def get_incidents(
-        self,
-        limit: int = 50,
-        status: Optional[str] = None
+        self, limit: int = 50, status: Optional[str] = None
     ) -> List[Dict[str, Any]]:
         try:
             query = self.client.table("incidents").select("*")
 
             if status:
-                query = query.eq('status', status)
+                query = query.eq("status", status)
 
-            query = query.order('timestamp', desc=True).limit(limit)
+            query = query.order("timestamp", desc=True).limit(limit)
             response = query.execute()
 
             return response.data if response.data else []
@@ -684,7 +723,7 @@ class SupabaseDatabase(Database):
             response = (
                 self.client.table("incidents")
                 .update(updates)
-                .eq('id', incident_id)
+                .eq("id", incident_id)
                 .execute()
             )
 
@@ -695,26 +734,21 @@ class SupabaseDatabase(Database):
             return False
 
     def get_active_incidents(self) -> List[Dict[str, Any]]:
-        return self.get_incidents(status='active')
+        return self.get_incidents(status="active")
 
     def resolve_incident(self, incident_id: int) -> bool:
         """Mark an incident as resolved."""
-        return self.update_incident(incident_id, {
-            'status': 'resolved',
-            'resolved_at': datetime.now().isoformat()
-        })
+        return self.update_incident(
+            incident_id,
+            {"status": "resolved", "resolved_at": datetime.now().isoformat()},
+        )
 
     # ==================== Camera Methods ====================
 
     def get_cameras(self) -> List[Dict[str, Any]]:
         """Get all cameras."""
         try:
-            response = (
-                self.client.table("cameras")
-                .select("*")
-                .order('name')
-                .execute()
-            )
+            response = self.client.table("cameras").select("*").order("name").execute()
             return response.data if response.data else []
         except Exception as e:
             print(f"[SupabaseDB] Error getting cameras: {e}")
@@ -724,10 +758,7 @@ class SupabaseDatabase(Database):
         """Get a single camera by ID."""
         try:
             response = (
-                self.client.table("cameras")
-                .select("*")
-                .eq('id', camera_id)
-                .execute()
+                self.client.table("cameras").select("*").eq("id", camera_id).execute()
             )
             if response.data and len(response.data) > 0:
                 return response.data[0]
@@ -740,13 +771,13 @@ class SupabaseDatabase(Database):
         """Add a new camera."""
         try:
             data = {
-                'id': camera.get('id'),
-                'name': camera.get('name'),
-                'location': camera.get('location'),
-                'status': camera.get('status', 'offline'),
-                'latitude': camera.get('latitude'),
-                'longitude': camera.get('longitude'),
-                'stream_url': camera.get('stream_url', ''),
+                "id": camera.get("id"),
+                "name": camera.get("name"),
+                "location": camera.get("location"),
+                "status": camera.get("status", "offline"),
+                "latitude": camera.get("latitude"),
+                "longitude": camera.get("longitude"),
+                "stream_url": camera.get("stream_url", ""),
             }
             response = self.client.table("cameras").insert(data).execute()
             return response.data is not None and len(response.data) > 0
@@ -760,7 +791,7 @@ class SupabaseDatabase(Database):
             response = (
                 self.client.table("cameras")
                 .update(updates)
-                .eq('id', camera_id)
+                .eq("id", camera_id)
                 .execute()
             )
             return response.data is not None and len(response.data) > 0
@@ -772,10 +803,7 @@ class SupabaseDatabase(Database):
         """Delete a camera."""
         try:
             response = (
-                self.client.table("cameras")
-                .delete()
-                .eq('id', camera_id)
-                .execute()
+                self.client.table("cameras").delete().eq("id", camera_id).execute()
             )
             return response.data is not None and len(response.data) > 0
         except Exception as e:
@@ -790,11 +818,11 @@ class SupabaseDatabase(Database):
             response = self.client.table("settings").select("key, value").execute()
             if not response.data:
                 return {}
-            
+
             settings = {}
             for row in response.data:
-                key = row['key']
-                value = row['value']
+                key = row["key"]
+                value = row["value"]
                 # JSONB values come as Python objects already
                 settings[key] = value
             return settings
@@ -808,9 +836,9 @@ class SupabaseDatabase(Database):
             for key, value in settings.items():
                 # Supabase upsert
                 data = {
-                    'key': key,
-                    'value': value,
-                    'updated_at': datetime.now().isoformat()
+                    "key": key,
+                    "value": value,
+                    "updated_at": datetime.now().isoformat(),
                 }
                 self.client.table("settings").upsert(data).execute()
             return True
@@ -824,32 +852,34 @@ class SupabaseDatabase(Database):
         """Log traffic statistics."""
         try:
             data = {
-                'timestamp': stats.get('timestamp', datetime.now().isoformat()),
-                'camera_id': stats.get('camera_id'),
-                'vehicle_count': stats.get('vehicle_count', 0),
-                'avg_speed': stats.get('avg_speed'),
+                "timestamp": stats.get("timestamp", datetime.now().isoformat()),
+                "camera_id": stats.get("camera_id"),
+                "vehicle_count": stats.get("vehicle_count", 0),
+                "avg_speed": stats.get("avg_speed"),
             }
             response = self.client.table("traffic_stats").insert(data).execute()
-            
+
             if response.data and len(response.data) > 0:
-                return response.data[0].get('id')
+                return response.data[0].get("id")
             return None
         except Exception as e:
             print(f"[SupabaseDB] Error logging traffic stats: {e}")
             return None
 
-    def get_traffic_stats(self, hours: int = 24, camera_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    def get_traffic_stats(
+        self, hours: int = 24, camera_id: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
         """Get traffic stats for the last N hours."""
         try:
             query = self.client.table("traffic_stats").select("*")
-            
+
             if camera_id:
-                query = query.eq('camera_id', camera_id)
-            
+                query = query.eq("camera_id", camera_id)
+
             # Limit results (assuming ~6 entries per hour)
-            query = query.order('timestamp', desc=True).limit(hours * 6)
+            query = query.order("timestamp", desc=True).limit(hours * 6)
             response = query.execute()
-            
+
             return response.data if response.data else []
         except Exception as e:
             print(f"[SupabaseDB] Error getting traffic stats: {e}")
@@ -860,7 +890,7 @@ class SupabaseDatabase(Database):
     def get_signals(self) -> List[Dict[str, Any]]:
         """Get all traffic signals."""
         try:
-            response = self.client.table("signals").select("*").order('name').execute()
+            response = self.client.table("signals").select("*").order("name").execute()
             return response.data if response.data else []
         except Exception as e:
             print(f"[SupabaseDB] Error getting signals: {e}")
@@ -869,7 +899,9 @@ class SupabaseDatabase(Database):
     def get_signal(self, signal_id: str) -> Optional[Dict[str, Any]]:
         """Get a single signal by ID."""
         try:
-            response = self.client.table("signals").select("*").eq('id', signal_id).execute()
+            response = (
+                self.client.table("signals").select("*").eq("id", signal_id).execute()
+            )
             if response.data and len(response.data) > 0:
                 return response.data[0]
             return None
@@ -881,10 +913,10 @@ class SupabaseDatabase(Database):
         """Add a new traffic signal."""
         try:
             # Handle schedule JSON
-            if 'schedule' in signal and isinstance(signal['schedule'], (list, dict)):
+            if "schedule" in signal and isinstance(signal["schedule"], (list, dict)):
                 # Supabase handles JSON directly, but we ensure it's clean
                 pass
-            
+
             response = self.client.table("signals").insert(signal).execute()
             return response.data is not None and len(response.data) > 0
         except Exception as e:
@@ -895,11 +927,16 @@ class SupabaseDatabase(Database):
         """Update an existing traffic signal."""
         try:
             # Handle schedule JSON if present in updates
-            if 'schedule' in updates and isinstance(updates['schedule'], (list, dict)):
+            if "schedule" in updates and isinstance(updates["schedule"], (list, dict)):
                 pass
-                
-            updates['updated_at'] = datetime.now().isoformat()
-            response = self.client.table("signals").update(updates).eq('id', signal_id).execute()
+
+            updates["updated_at"] = datetime.now().isoformat()
+            response = (
+                self.client.table("signals")
+                .update(updates)
+                .eq("id", signal_id)
+                .execute()
+            )
             return response.data is not None and len(response.data) > 0
         except Exception as e:
             print(f"[SupabaseDB] Error updating signal: {e}")
@@ -908,7 +945,9 @@ class SupabaseDatabase(Database):
     def delete_signal(self, signal_id: str) -> bool:
         """Delete a traffic signal."""
         try:
-            response = self.client.table("signals").delete().eq('id', signal_id).execute()
+            response = (
+                self.client.table("signals").delete().eq("id", signal_id).execute()
+            )
             return response.data is not None and len(response.data) > 0
         except Exception as e:
             print(f"[SupabaseDB] Error deleting signal: {e}")
@@ -928,13 +967,13 @@ def create_database(config: dict) -> Database:
     Returns:
         Database instance
     """
-    mode = config.get('mode', 'sqlite')
+    mode = config.get("mode", "sqlite")
 
-    if mode == 'sqlite':
-        return SQLiteDatabase(db_path=config.get('sqlite_path', 'sair.db'))
-    elif mode == 'supabase':
-        url = config.get('supabase_url')
-        key = config.get('supabase_key')
+    if mode == "sqlite":
+        return SQLiteDatabase(db_path=config.get("sqlite_path", "sair.db"))
+    elif mode == "supabase":
+        url = config.get("supabase_url")
+        key = config.get("supabase_key")
         if not url or not key:
             raise ValueError(
                 "Supabase requires 'supabase_url' and 'supabase_key' in config. "

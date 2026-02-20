@@ -90,6 +90,8 @@ hw_output: HardwareOutput = None  # Will be initialized in lifespan
 def get_sqlite_db():
     """Get SQLite connection for complex queries not in abstraction."""
     path = db_config.get("sqlite_path", DATABASE_PATH)
+    if path and not os.path.isabs(path):
+        path = os.path.join(PROJECT_ROOT, path)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     return conn
@@ -128,6 +130,10 @@ def init_sqlite_db():
         CREATE TABLE IF NOT EXISTS incidents (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             camera_id TEXT NOT NULL,
+            camera_name TEXT,
+            camera_location TEXT,
+            latitude REAL,
+            longitude REAL,
             incident_type TEXT NOT NULL,
             severity TEXT NOT NULL,
             lane INTEGER NOT NULL,
@@ -140,6 +146,24 @@ def init_sqlite_db():
             created_at TEXT DEFAULT CURRENT_TIMESTAMP
         )
     """)
+
+    # Add new columns to existing incidents table (if they don't exist)
+    try:
+        cursor.execute("ALTER TABLE incidents ADD COLUMN camera_name TEXT")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        cursor.execute("ALTER TABLE incidents ADD COLUMN camera_location TEXT")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        cursor.execute("ALTER TABLE incidents ADD COLUMN latitude REAL")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        cursor.execute("ALTER TABLE incidents ADD COLUMN longitude REAL")
+    except sqlite3.OperationalError:
+        pass
 
     # Settings table
     cursor.execute("""
@@ -162,6 +186,23 @@ def init_sqlite_db():
         )
     """)
 
+    # System alerts table
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS system_alerts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            alert_type TEXT NOT NULL,
+            severity TEXT NOT NULL,
+            source_id TEXT,
+            source_name TEXT,
+            message TEXT NOT NULL,
+            status TEXT DEFAULT 'active',
+            timestamp TEXT NOT NULL,
+            acknowledged_at TEXT,
+            acknowledged_by TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
     # Create indexes
     cursor.execute(
         "CREATE INDEX IF NOT EXISTS idx_incidents_status ON incidents(status)"
@@ -172,12 +213,48 @@ def init_sqlite_db():
     cursor.execute(
         "CREATE INDEX IF NOT EXISTS idx_traffic_stats_timestamp ON traffic_stats(timestamp DESC)"
     )
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_system_alerts_status ON system_alerts(status)"
+    )
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_system_alerts_timestamp ON system_alerts(timestamp DESC)"
+    )
 
     conn.commit()
     conn.close()
     print(
         f"[Server] SQLite database initialized: {db_config.get('sqlite_path', DATABASE_PATH)}"
     )
+
+
+def _init_system_alerts_table():
+    """Initialize system_alerts table in SQLite (always, for local server monitoring)."""
+    conn = get_sqlite_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS system_alerts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            alert_type TEXT NOT NULL,
+            severity TEXT NOT NULL,
+            source_id TEXT,
+            source_name TEXT,
+            message TEXT NOT NULL,
+            status TEXT DEFAULT 'active',
+            timestamp TEXT NOT NULL,
+            acknowledged_at TEXT,
+            acknowledged_by TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_system_alerts_status ON system_alerts(status)"
+    )
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_system_alerts_timestamp ON system_alerts(timestamp DESC)"
+    )
+    conn.commit()
+    conn.close()
+    print("[Server] System alerts table initialized")
 
 
 # ==================== WebSocket Manager ====================
@@ -417,9 +494,24 @@ async def check_camera_health():
                 if new_status != current_status:
                     db.update_camera(camera_id, {"status": new_status})
 
+                    camera_name = (
+                        cam.get("name", camera_id)
+                        if isinstance(cam, dict)
+                        else cam.get("name", camera_id)
+                    )
+
                     print(
                         f"[HealthCheck] Camera {camera_id}: {current_status} -> {new_status} ({message})"
                     )
+
+                    if new_status == "offline":
+                        create_system_alert(
+                            alert_type="camera_offline",
+                            severity="critical",
+                            source_id=camera_id,
+                            source_name=camera_name,
+                            message=f"Camera '{camera_name}' went offline: {message}",
+                        )
 
                     # Broadcast status change
                     await manager.broadcast(
@@ -627,6 +719,9 @@ async def lifespan(app: FastAPI):
         # Supabase mode - tables should already exist via migration SQL
         db = create_database(db_config)
         print("[Server] Connected to Supabase database")
+
+    # Always initialize local system_alerts table (for server monitoring)
+    _init_system_alerts_table()
 
     # Start camera health check background task
     health_check_task = asyncio.create_task(check_camera_health())
@@ -987,20 +1082,18 @@ async def get_incidents(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
 ):
-    """Get incidents with optional filtering."""
-    # Use database abstraction
+    """Get incidents with optional filtering and camera location info."""
     all_incidents = db.get_incidents(limit=limit)
+    cameras_raw = db.get_cameras()
+    cameras_map = {cam.get("id"): cam for cam in [row_to_dict(c) for c in cameras_raw]}
 
-    # Apply filters in memory
     incidents = []
     for inc in all_incidents:
         row = row_to_dict(inc)
 
-        # Filter by status if provided
         if status and row.get("status") != status:
             continue
 
-        # Filter by date range if provided
         if start_date:
             inc_timestamp = row.get("timestamp", "")
             if inc_timestamp < start_date:
@@ -1010,16 +1103,101 @@ async def get_incidents(
             if inc_timestamp > end_date:
                 continue
 
-        # Parse metadata JSON if string
         if row.get("metadata") and isinstance(row["metadata"], str):
             try:
                 row["metadata"] = json.loads(row["metadata"])
             except json.JSONDecodeError:
                 pass
 
+        # Use stored location data from incident (new incidents have this)
+        # Fall back to camera lookup for legacy incidents
+        if not row.get("camera_name") or not row.get("camera_location"):
+            camera = cameras_map.get(row.get("camera_id"))
+            if camera:
+                row["camera_name"] = row.get("camera_name") or camera.get(
+                    "name", row.get("camera_id")
+                )
+                row["camera_location"] = row.get("camera_location") or camera.get(
+                    "location", "Unknown Location"
+                )
+                row["latitude"] = row.get("latitude") or camera.get("latitude", 0.0)
+                row["longitude"] = row.get("longitude") or camera.get("longitude", 0.0)
+
+        # Ensure defaults if still missing
+        row["camera_name"] = row.get("camera_name") or row.get("camera_id")
+        row["camera_location"] = row.get("camera_location") or "Unknown Location"
+        row["latitude"] = row.get("latitude") or 0.0
+        row["longitude"] = row.get("longitude") or 0.0
+
         incidents.append(row)
 
     return incidents
+
+
+class TestIncidentCreate(BaseModel):
+    camera_id: Optional[str] = None
+    incident_type: Optional[str] = "accident"
+    severity: Optional[str] = "medium"
+
+
+@app.post("/api/incidents/test")
+async def create_test_incident(data: TestIncidentCreate = None):
+    """Create a test incident for testing purposes."""
+    import random
+
+    cameras_raw = db.get_cameras()
+    cameras = [row_to_dict(c) for c in cameras_raw]
+
+    if not cameras:
+        raise HTTPException(
+            status_code=400, detail="No cameras available. Add a camera first."
+        )
+
+    # Pick a random camera or use the one specified
+    if data and data.camera_id:
+        camera = next((c for c in cameras if c["id"] == data.camera_id), cameras[0])
+    else:
+        camera = random.choice(cameras)
+
+    severities = ["low", "medium", "high", "critical"]
+    incident_types = [
+        "accident",
+        "stalled_vehicle",
+        "traffic_jam",
+        "wrong_way",
+        "pedestrian",
+    ]
+
+    incident_data = {
+        "camera_id": camera["id"],
+        "camera_name": camera.get("name"),
+        "camera_location": camera.get("location"),
+        "latitude": camera.get("latitude"),
+        "longitude": camera.get("longitude"),
+        "incident_type": data.incident_type if data else random.choice(incident_types),
+        "severity": data.severity if data else random.choice(severities),
+        "lane": random.randint(0, 2),
+        "confidence": round(random.uniform(0.7, 0.99), 2),
+        "duration_seconds": random.randint(30, 300),
+        "timestamp": datetime.now().isoformat(),
+        "metadata": {
+            "vehicle_class": random.choice(["car", "truck", "bus", "motorcycle"]),
+            "vehicle_id": f"VEH-{random.randint(1000, 9999)}",
+            "test": True,
+        },
+    }
+
+    incident_id = db.log_incident(incident_data)
+
+    if not incident_id:
+        raise HTTPException(status_code=500, detail="Failed to create test incident")
+
+    incident_data["id"] = incident_id
+    incident_data["status"] = "active"
+
+    await manager.broadcast({"type": "incident", "data": incident_data})
+
+    return {"status": "success", "incident_id": incident_id, "data": incident_data}
 
 
 @app.post("/api/incidents/{incident_id}/resolve")
@@ -1070,7 +1248,241 @@ async def update_settings(updates: SettingsUpdate):
     return {"status": "success"}
 
 
-# ==================== Signal Endpoints ====================
+# ==================== System Alerts Endpoints ====================
+
+SYSTEM_ALERT_TYPES = [
+    "camera_offline",
+    "camera_stream_error",
+    "signal_failure",
+    "ai_detection_error",
+    "database_error",
+    "server_warning",
+]
+SYSTEM_ALERT_SEVERITIES = ["info", "warning", "critical"]
+
+
+class SystemAlertCreate(BaseModel):
+    alert_type: str
+    severity: str
+    source_id: Optional[str] = None
+    source_name: Optional[str] = None
+    message: str
+
+
+class SystemAlertUpdate(BaseModel):
+    status: Optional[str] = None
+    acknowledged_by: Optional[str] = None
+
+
+def create_system_alert(
+    alert_type: str,
+    severity: str,
+    source_id: str = None,
+    source_name: str = None,
+    message: str = None,
+) -> Optional[int]:
+    """Create a system alert and return its ID."""
+    conn = get_sqlite_db()
+    cursor = conn.cursor()
+
+    timestamp = datetime.now().isoformat()
+
+    cursor.execute(
+        """
+        INSERT INTO system_alerts (alert_type, severity, source_id, source_name, message, status, timestamp)
+        VALUES (?, ?, ?, ?, ?, 'active', ?)
+    """,
+        (alert_type, severity, source_id, source_name, message, timestamp),
+    )
+
+    alert_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+
+    return alert_id
+
+
+def get_system_alerts_from_db(
+    limit: int = 100, status: str = None, severity: str = None, alert_type: str = None
+) -> List[Dict]:
+    """Get system alerts with optional filtering."""
+    conn = get_sqlite_db()
+    cursor = conn.cursor()
+
+    query = "SELECT * FROM system_alerts WHERE 1=1"
+    params = []
+
+    if status:
+        query += " AND status = ?"
+        params.append(status)
+    if severity:
+        query += " AND severity = ?"
+        params.append(severity)
+    if alert_type:
+        query += " AND alert_type = ?"
+        params.append(alert_type)
+
+    query += " ORDER BY timestamp DESC LIMIT ?"
+    params.append(limit)
+
+    cursor.execute(query, params)
+    rows = cursor.fetchall()
+    conn.close()
+
+    return [row_to_dict(row) for row in rows]
+
+
+def update_system_alert_in_db(alert_id: int, updates: Dict) -> bool:
+    """Update a system alert."""
+    conn = get_sqlite_db()
+    cursor = conn.cursor()
+
+    set_clauses = []
+    params = []
+
+    for key, value in updates.items():
+        if key in ["status", "acknowledged_at", "acknowledged_by"]:
+            set_clauses.append(f"{key} = ?")
+            params.append(value)
+
+    if not set_clauses:
+        conn.close()
+        return False
+
+    params.append(alert_id)
+    query = f"UPDATE system_alerts SET {', '.join(set_clauses)} WHERE id = ?"
+
+    cursor.execute(query, params)
+    success = cursor.rowcount > 0
+    conn.commit()
+    conn.close()
+
+    return success
+
+
+@app.get("/api/system-alerts")
+async def get_system_alerts(
+    limit: int = Query(default=100, ge=1, le=500),
+    status: Optional[str] = None,
+    severity: Optional[str] = None,
+    alert_type: Optional[str] = None,
+):
+    """Get system alerts with optional filtering."""
+    alerts = get_system_alerts_from_db(
+        limit=limit, status=status, severity=severity, alert_type=alert_type
+    )
+
+    active_count = sum(1 for a in alerts if a.get("status") == "active")
+    critical_count = sum(
+        1
+        for a in alerts
+        if a.get("severity") == "critical" and a.get("status") == "active"
+    )
+    warning_count = sum(
+        1
+        for a in alerts
+        if a.get("severity") == "warning" and a.get("status") == "active"
+    )
+    acknowledged_count = sum(1 for a in alerts if a.get("status") == "acknowledged")
+
+    return {
+        "alerts": alerts,
+        "summary": {
+            "total": len(alerts),
+            "active": active_count,
+            "critical": critical_count,
+            "warning": warning_count,
+            "acknowledged": acknowledged_count,
+        },
+    }
+
+
+@app.post("/api/system-alerts")
+async def create_system_alert_endpoint(alert: SystemAlertCreate):
+    """Create a new system alert (for external services)."""
+    if alert.alert_type not in SYSTEM_ALERT_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid alert type. Must be one of: {SYSTEM_ALERT_TYPES}",
+        )
+    if alert.severity not in SYSTEM_ALERT_SEVERITIES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid severity. Must be one of: {SYSTEM_ALERT_SEVERITIES}",
+        )
+
+    alert_id = create_system_alert(
+        alert_type=alert.alert_type,
+        severity=alert.severity,
+        source_id=alert.source_id,
+        source_name=alert.source_name,
+        message=alert.message,
+    )
+
+    if not alert_id:
+        raise HTTPException(status_code=500, detail="Failed to create alert")
+
+    new_alert = get_system_alerts_from_db(limit=1)
+    alert_data = new_alert[0] if new_alert else None
+
+    await manager.broadcast({"type": "system_alert", "data": alert_data})
+
+    return {"status": "success", "id": alert_id}
+
+
+@app.post("/api/system-alerts/{alert_id}/acknowledge")
+async def acknowledge_system_alert(alert_id: int):
+    """Acknowledge a system alert."""
+    success = update_system_alert_in_db(
+        alert_id,
+        {
+            "status": "acknowledged",
+            "acknowledged_at": datetime.now().isoformat(),
+            "acknowledged_by": "officer",
+        },
+    )
+
+    if not success:
+        raise HTTPException(status_code=404, detail="Alert not found")
+
+    await manager.broadcast(
+        {"type": "system_alert_acknowledged", "data": {"id": alert_id}}
+    )
+
+    return {"status": "success"}
+
+
+@app.post("/api/system-alerts/{alert_id}/resolve")
+async def resolve_system_alert(alert_id: int):
+    """Resolve a system alert."""
+    success = update_system_alert_in_db(
+        alert_id, {"status": "resolved", "acknowledged_at": datetime.now().isoformat()}
+    )
+
+    if not success:
+        raise HTTPException(status_code=404, detail="Alert not found")
+
+    await manager.broadcast({"type": "system_alert_resolved", "data": {"id": alert_id}})
+
+    return {"status": "success"}
+
+
+@app.delete("/api/system-alerts/{alert_id}")
+async def delete_system_alert(alert_id: int):
+    """Delete a system alert."""
+    conn = get_sqlite_db()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM system_alerts WHERE id = ?", (alert_id,))
+    success = cursor.rowcount > 0
+    conn.commit()
+    conn.close()
+
+    if not success:
+        raise HTTPException(status_code=404, detail="Alert not found")
+
+    await manager.broadcast({"type": "system_alert_deleted", "data": {"id": alert_id}})
+
+    return {"status": "success"}
 
 
 @app.get("/api/signals")

@@ -56,7 +56,8 @@ export const IncidentModal: React.FC<IncidentModalProps> = ({ incident, onClose,
                 <MapPin className="w-4 h-4 mr-2" />
                 <span className="text-[10px] font-bold uppercase tracking-widest">Location</span>
               </div>
-              <p className="text-white text-sm font-medium">{incident.cameraId}</p>
+              <p className="text-white text-sm font-medium">{incident.cameraLocation}</p>
+              <p className="text-slate-500 text-xs font-mono mt-1">{incident.latitude.toFixed(4)}, {incident.longitude.toFixed(4)}</p>
             </div>
           </div>
 

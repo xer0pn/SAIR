@@ -46,7 +46,12 @@ dashboard:
   # Enable streaming processed frames to dashboard
   stream_to_dashboard: true
   dashboard_url: "http://localhost:3000"
-  camera_id: "CAM-2801"  # Which camera in dashboard to stream to
+  # Camera identification for incident logging
+  camera_id: "CAM-2801"
+  camera_name: "Industrial Zone Monitor"
+  camera_location: "Industrial Park Road"
+  latitude: 40.6892
+  longitude: -74.0445
 
 lanes:
   num_lanes: 3

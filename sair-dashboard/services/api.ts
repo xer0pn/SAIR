@@ -20,6 +20,10 @@ export interface Camera {
 export interface Incident {
     id: number;
     camera_id: string;
+    camera_name: string;
+    camera_location: string;
+    latitude: number;
+    longitude: number;
     incident_type: string;
     severity: string;
     lane: number;
@@ -166,6 +170,22 @@ export async function resolveIncident(id: number): Promise<{ status: string }> {
     return res.json();
 }
 
+export interface TestIncidentResponse {
+    status: string;
+    incident_id: number;
+    data: Incident;
+}
+
+export async function createTestIncident(options?: { camera_id?: string; severity?: string; incident_type?: string }): Promise<TestIncidentResponse> {
+    const res = await fetch(`${API_BASE}/incidents/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(options || {}),
+    });
+    if (!res.ok) throw new Error('Failed to create test incident');
+    return res.json();
+}
+
 // Settings
 export async function getSettings(): Promise<Settings> {
     const res = await fetch(`${API_BASE}/settings`);
@@ -232,5 +252,70 @@ export async function setAllSignalsStatus(status: 'RED' | 'YELLOW' | 'GREEN'): P
 export async function setAllSignalsAuto(): Promise<{ status: string; count: number }> {
     const res = await fetch(`${API_BASE}/signals/all/auto`, { method: 'POST' });
     if (!res.ok) throw new Error('Failed to set all signals to auto');
+    return res.json();
+}
+
+// System Alerts
+export interface SystemAlertsResponse {
+    alerts: SystemAlert[];
+    summary: SystemAlertSummary;
+}
+
+export interface SystemAlert {
+    id: number;
+    alert_type: string;
+    severity: string;
+    source_id: string | null;
+    source_name: string | null;
+    message: string;
+    status: string;
+    timestamp: string;
+    acknowledged_at: string | null;
+    acknowledged_by: string | null;
+}
+
+export interface SystemAlertSummary {
+    total: number;
+    active: number;
+    critical: number;
+    warning: number;
+    acknowledged: number;
+}
+
+export interface SystemAlertFilters {
+    limit?: number;
+    status?: string;
+    severity?: string;
+    alert_type?: string;
+}
+
+export async function getSystemAlerts(filters: SystemAlertFilters = {}): Promise<SystemAlertsResponse> {
+    const { limit = 100, status, severity, alert_type } = filters;
+    const params = new URLSearchParams();
+    if (limit) params.append('limit', String(limit));
+    if (status) params.append('status', status);
+    if (severity) params.append('severity', severity);
+    if (alert_type) params.append('alert_type', alert_type);
+    
+    const res = await fetch(`${API_BASE}/system-alerts?${params}`);
+    if (!res.ok) throw new Error('Failed to fetch system alerts');
+    return res.json();
+}
+
+export async function acknowledgeSystemAlert(id: number): Promise<{ status: string }> {
+    const res = await fetch(`${API_BASE}/system-alerts/${id}/acknowledge`, { method: 'POST' });
+    if (!res.ok) throw new Error('Failed to acknowledge alert');
+    return res.json();
+}
+
+export async function resolveSystemAlert(id: number): Promise<{ status: string }> {
+    const res = await fetch(`${API_BASE}/system-alerts/${id}/resolve`, { method: 'POST' });
+    if (!res.ok) throw new Error('Failed to resolve alert');
+    return res.json();
+}
+
+export async function deleteSystemAlert(id: number): Promise<{ status: string }> {
+    const res = await fetch(`${API_BASE}/system-alerts/${id}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error('Failed to delete alert');
     return res.json();
 }

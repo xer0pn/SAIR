@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect } from 'react';
-import { Activity, AlertTriangle, Car, Video, CheckCircle, MoreHorizontal, ArrowRight } from 'lucide-react';
+import { Activity, AlertTriangle, Car, Video, CheckCircle, MoreHorizontal, ArrowRight, PlusCircle, Loader2 } from 'lucide-react';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { StatCard } from '../components/StatCard';
 import { EmergencyPanel } from '../components/EmergencyPanel';
@@ -9,19 +9,21 @@ import { useNavigate } from 'react-router-dom';
 import { useCameras } from '../context/CameraContext';
 import { useIncidents } from '../context/IncidentContext';
 import { useSignals } from '../context/SignalContext';
-import { getHourlyTraffic, getAnalytics, TrafficData } from '../services/api';
+import { getHourlyTraffic, getAnalytics, TrafficData, createTestIncident } from '../services/api';
 import { TrafficCone } from 'lucide-react';
 import { EmergencyDispatch } from '../types';
+import { toast } from 'react-toastify';
 
 export const Dashboard: React.FC = () => {
   const navigate = useNavigate();
   const { cameras } = useCameras();
-  const { incidents, activeIncidentsCount, emergencyDispatches, addEmergencyDispatch } = useIncidents();
+  const { incidents, activeIncidentsCount, emergencyDispatches, addEmergencyDispatch, refreshIncidents } = useIncidents();
   const { signals } = useSignals();
 
   const [trafficData, setTrafficData] = useState<TrafficData[]>([]);
   const [vehicleCount, setVehicleCount] = useState<number | string>('—');
   const [systemHealth, setSystemHealth] = useState<string>('—');
+  const [isCreatingIncident, setIsCreatingIncident] = useState(false);
 
   const onlineCameras = cameras.filter(c => c.status === 'Online').length;
   const operationalSignals = signals.length; // Assume all listed are operational for now, or filter by status if needed
@@ -57,6 +59,20 @@ export const Dashboard: React.FC = () => {
     const interval = setInterval(fetchData, 30000);
     return () => clearInterval(interval);
   }, []);
+
+  const handleCreateTestIncident = async () => {
+    setIsCreatingIncident(true);
+    try {
+      const result = await createTestIncident();
+      toast.success(`Test incident created! ID: ${result.incident_id}`);
+      refreshIncidents();
+    } catch (error) {
+      toast.error('Failed to create test incident');
+      console.error(error);
+    } finally {
+      setIsCreatingIncident(false);
+    }
+  };
 
   // Fallback traffic data for chart when no real data
   const chartData = trafficData.length > 0 ? trafficData : [
@@ -172,13 +188,27 @@ export const Dashboard: React.FC = () => {
               <h3 className="text-xl font-bold text-white tracking-tight">Incidents</h3>
               <p className="text-xs text-slate-500 mt-1 uppercase tracking-wider">Real-time feed</p>
             </div>
-            <button
-              onClick={() => navigate('/incidents')}
-              className="text-xs text-yellow-400 font-bold uppercase tracking-wider hover:text-yellow-300 transition-colors flex items-center group/btn"
-            >
-              View All
-              <ArrowRight className="w-3 h-3 ml-1 group-hover/btn:translate-x-1 transition-transform" />
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                onClick={handleCreateTestIncident}
+                disabled={isCreatingIncident}
+                className="flex items-center gap-1.5 text-xs text-green-400 font-bold uppercase tracking-wider hover:text-green-300 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {isCreatingIncident ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <PlusCircle className="w-3 h-3" />
+                )}
+                Test
+              </button>
+              <button
+                onClick={() => navigate('/incidents')}
+                className="text-xs text-yellow-400 font-bold uppercase tracking-wider hover:text-yellow-300 transition-colors flex items-center group/btn"
+              >
+                View All
+                <ArrowRight className="w-3 h-3 ml-1 group-hover/btn:translate-x-1 transition-transform" />
+              </button>
+            </div>
           </div>
 
           <div className="space-y-4 flex-1 overflow-y-auto pr-2 custom-scrollbar relative z-10">
@@ -203,7 +233,7 @@ export const Dashboard: React.FC = () => {
                       </div>
                       <p className="text-xs text-slate-400 line-clamp-2 leading-relaxed mb-3">{incident.description}</p>
                       <div className="flex items-center justify-between">
-                        <span className="text-[10px] bg-black/40 px-2 py-1 rounded text-slate-400 border border-white/5">{incident.cameraId}</span>
+                        <span className="text-[10px] bg-black/40 px-2 py-1 rounded text-slate-400 border border-white/5">{incident.cameraLocation}</span>
                         {incident.resolved ? (
                           <CheckCircle className="w-4 h-4 text-green-500/50" />
                         ) : (
