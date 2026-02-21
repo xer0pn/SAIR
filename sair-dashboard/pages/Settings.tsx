@@ -1,14 +1,16 @@
 import React, { useState, useEffect } from 'react';
-import { Bell, Eye, Shield, Save, Volume2, Cpu, VolumeX, BellOff, CheckCircle, XCircle } from 'lucide-react';
+import { Bell, Eye, Shield, Save, Volume2, Cpu, VolumeX, BellOff, CheckCircle, XCircle, Video } from 'lucide-react';
 import { toast } from 'react-toastify';
-import { 
-  getSettings, 
-  saveSettings, 
-  requestNotificationPermission, 
+import {
+  getSettings,
+  saveSettings,
+  requestNotificationPermission,
   getNotificationPermissionStatus,
   testSound,
-  testNotification 
+  testNotification
 } from '../utils/notifications';
+import { getUsers, updateUserRole, UserProfile, createCamera } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 
 export const Settings: React.FC = () => {
   const [settings, setSettings] = useState({
@@ -20,19 +22,91 @@ export const Settings: React.FC = () => {
   });
   const [permissionStatus, setPermissionStatus] = useState<'granted' | 'denied' | 'default' | 'unsupported'>('default');
 
+  // User Management State
+  const { user } = useAuth();
+  const [users, setUsers] = useState<UserProfile[]>([]);
+  const [loadingUsers, setLoadingUsers] = useState(false);
+
+  // New Camera Form State
+  const [newCameraName, setNewCameraName] = useState('');
+  const [newCameraLocation, setNewCameraLocation] = useState('');
+  const [newCameraLat, setNewCameraLat] = useState('24.7136'); // Default Riyadh
+  const [newCameraLng, setNewCameraLng] = useState('46.6753');
+  const [newCameraStreamUrl, setNewCameraStreamUrl] = useState('');
+  const [isAddingCamera, setIsAddingCamera] = useState(false);
+
   useEffect(() => {
     const loadedSettings = getSettings();
     setSettings(loadedSettings);
     setPermissionStatus(getNotificationPermissionStatus());
-  }, []);
+
+    if (user?.role === 'admin') {
+      fetchUsers();
+    }
+  }, [user]);
+
+  const fetchUsers = async () => {
+    try {
+      setLoadingUsers(true);
+      const data = await getUsers();
+      setUsers(data);
+    } catch (error) {
+      console.error("Failed to fetch users:", error);
+      toast.error("Failed to load user list");
+    } finally {
+      setLoadingUsers(false);
+    }
+  };
+
+  const handleRoleChange = async (userId: string, newRole: string) => {
+    try {
+      await updateUserRole(userId, newRole);
+      toast.success(`User role updated to ${newRole}`);
+      fetchUsers(); // Refresh the list
+    } catch (error) {
+      console.error("Failed to update user role:", error);
+      toast.error("Failed to update user role");
+    }
+  };
+
+  const handleAddCamera = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCameraName || !newCameraLocation || !newCameraStreamUrl) {
+      toast.error("Please fill all required camera fields");
+      return;
+    }
+
+    try {
+      setIsAddingCamera(true);
+      await createCamera({
+        name: newCameraName,
+        location: newCameraLocation,
+        latitude: parseFloat(newCameraLat),
+        longitude: parseFloat(newCameraLng),
+        stream_url: newCameraStreamUrl
+      });
+      toast.success("Camera added successfully");
+
+      // Reset form
+      setNewCameraName('');
+      setNewCameraLocation('');
+      setNewCameraStreamUrl('');
+      // Leave lat/lng as is for convenience
+    } catch (error) {
+      console.error("Failed to add camera:", error);
+      toast.error("Failed to add camera");
+    } finally {
+      setIsAddingCamera(false);
+    }
+  };
 
   const handleToggleNotifications = async () => {
     const newValue = !settings.notifications;
-    
+
     if (newValue) {
       const granted = await requestNotificationPermission();
       setPermissionStatus(getNotificationPermissionStatus());
-      
+
       if (!granted) {
         toast.error("Notification permission denied. Please enable in browser settings.", {
           position: "bottom-right",
@@ -41,7 +115,7 @@ export const Settings: React.FC = () => {
         return;
       }
     }
-    
+
     const newSettings = { ...settings, notifications: newValue };
     setSettings(newSettings);
     saveSettings(newSettings);
@@ -237,6 +311,156 @@ export const Settings: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {/* User Management (Admin Only) */}
+        {user?.role === 'admin' && (
+          <div className="glass-panel rounded-2xl p-8">
+            <div className="flex items-center mb-8">
+              <div className="p-3 bg-gradient-to-br from-blue-500/20 to-blue-600/5 rounded-xl mr-5 border border-blue-500/20 shadow-lg shadow-blue-500/10">
+                <Shield className="w-8 h-8 text-blue-400" />
+              </div>
+              <div>
+                <h3 className="text-xl font-bold text-white">User Management</h3>
+                <p className="text-sm text-slate-400">Manage operator and admin access roles</p>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              {loadingUsers ? (
+                <div className="text-center py-4 text-slate-400">Loading users...</div>
+              ) : (
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-white/10">
+                      <th className="p-3 text-sm font-semibold text-slate-300">Name</th>
+                      <th className="p-3 text-sm font-semibold text-slate-300">Email</th>
+                      <th className="p-3 text-sm font-semibold text-slate-300">Role</th>
+                      <th className="p-3 text-sm font-semibold text-slate-300">Created</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {users.map((u) => (
+                      <tr key={u.id} className="border-b border-white/5 hover:bg-white/5 transition-colors">
+                        <td className="p-3 text-sm text-white">{u.full_name || 'N/A'}</td>
+                        <td className="p-3 text-sm text-slate-300">{u.email || 'N/A'}</td>
+                        <td className="p-3 text-sm">
+                          <select
+                            value={u.role}
+                            onChange={(e) => handleRoleChange(u.id, e.target.value)}
+                            disabled={u.id === user.id} // Prevent admin from demoting themselves here
+                            className="bg-slate-800 border border-slate-700 text-white text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2 disabled:opacity-50"
+                          >
+                            <option value="operator">Operator</option>
+                            <option value="admin">Admin</option>
+                          </select>
+                        </td>
+                        <td className="p-3 text-sm text-slate-400">
+                          {u.created_at ? new Date(u.created_at).toLocaleDateString() : 'Unknown'}
+                        </td>
+                      </tr>
+                    ))}
+                    {users.length === 0 && (
+                      <tr>
+                        <td colSpan={4} className="p-4 text-center text-slate-400">No users found.</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Camera & Streams Management (Admin Only) */}
+        {user?.role === 'admin' && (
+          <div className="glass-panel rounded-2xl p-8">
+            <div className="flex items-center mb-8">
+              <div className="p-3 bg-gradient-to-br from-purple-500/20 to-purple-600/5 rounded-xl mr-5 border border-purple-500/20 shadow-lg shadow-purple-500/10">
+                <Video className="w-8 h-8 text-purple-400" />
+              </div>
+              <div>
+                <h3 className="text-xl font-bold text-white">Cameras & Streams</h3>
+                <p className="text-sm text-slate-400">Add dynamic camera streams (RTSP or local .mp4)</p>
+              </div>
+            </div>
+
+            <form onSubmit={handleAddCamera} className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-slate-300 mb-1">Camera Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={newCameraName}
+                    onChange={(e) => setNewCameraName(e.target.value)}
+                    placeholder="e.g. King Fahd Rd Cam 1"
+                    className="bg-white/5 border border-white/10 rounded-lg px-4 py-2 w-full text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-purple-500/50"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-300 mb-1">Location Details *</label>
+                  <input
+                    type="text"
+                    required
+                    value={newCameraLocation}
+                    onChange={(e) => setNewCameraLocation(e.target.value)}
+                    placeholder="e.g. Intersection of Olaya & Tahlia"
+                    className="bg-white/5 border border-white/10 rounded-lg px-4 py-2 w-full text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-purple-500/50"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-slate-300 mb-1">Latitude</label>
+                  <input
+                    type="text"
+                    value={newCameraLat}
+                    onChange={(e) => setNewCameraLat(e.target.value)}
+                    placeholder="24.7136"
+                    className="bg-white/5 border border-white/10 rounded-lg px-4 py-2 w-full text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-purple-500/50"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-300 mb-1">Longitude</label>
+                  <input
+                    type="text"
+                    value={newCameraLng}
+                    onChange={(e) => setNewCameraLng(e.target.value)}
+                    placeholder="46.6753"
+                    className="bg-white/5 border border-white/10 rounded-lg px-4 py-2 w-full text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-purple-500/50"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-300 mb-1">Stream URL *</label>
+                <input
+                  type="text"
+                  required
+                  value={newCameraStreamUrl}
+                  onChange={(e) => setNewCameraStreamUrl(e.target.value)}
+                  placeholder="e.g. http://localhost:5173/test_videos/cars7.mp4 or rtsp://..."
+                  className="bg-white/5 border border-white/10 rounded-lg px-4 py-2 w-full text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-purple-500/50"
+                />
+                <p className="text-xs text-slate-500 mt-2">
+                  To stream a local test video safely, place the video file in `tests/test_videos/` and use the Vite URL, e.g. `http://localhost:5173/test_videos/file.mp4`.
+                </p>
+              </div>
+
+              <div className="pt-2">
+                <button
+                  type="submit"
+                  disabled={isAddingCamera}
+                  className="w-full flex items-center justify-center px-4 py-3 bg-purple-500 hover:bg-purple-600 disabled:bg-slate-700 text-white font-bold rounded-xl transition-colors shadow-lg shadow-purple-500/30"
+                >
+                  {isAddingCamera ? 'Adding Camera...' : 'Add Camera Stream'}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
       </div>
 
       <div className="flex justify-end pt-4">

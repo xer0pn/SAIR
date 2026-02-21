@@ -16,6 +16,11 @@ from typing import Dict, List, Optional, Any, Set, Union
 from contextlib import asynccontextmanager
 
 import yaml
+from dotenv import load_dotenv
+
+# Load environment variables from project root
+dot_env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env")
+load_dotenv(dot_env_path)
 from fastapi import (
     FastAPI,
     WebSocket,
@@ -24,6 +29,7 @@ from fastapi import (
     Query,
     File,
     UploadFile,
+    Depends,
 )
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, StreamingResponse
@@ -38,22 +44,23 @@ sys.path.insert(0, PROJECT_ROOT)
 # Import database abstraction
 from core.database import create_database, SQLiteDatabase, Database
 from core.hardware_output import create_hardware_output, HardwareOutput
+from core.auth import verify_token, verify_admin
 
 # Try to import detection module
 vehicle_detector = None
+VehicleDetectorClass = None
 try:
     from detection.vehicle_detector import VehicleDetector
-
-    vehicle_detector = VehicleDetector(
-        model_name="yolov8n", confidence_threshold=0.5, device="cpu"
-    )
-    print("[Server] YOLO VehicleDetector loaded successfully")
+    VehicleDetectorClass = VehicleDetector
 except ImportError as e:
     print(f"[Server] Warning: Could not load VehicleDetector: {e}")
     print("[Server] Running without AI detection - install ultralytics for AI features")
 except Exception as e:
-    print(f"[Server] Warning: Error initializing VehicleDetector: {e}")
+    print(f"[Server] Warning: Error importing VehicleDetector: {e}")
 
+
+# Import background services
+from engine.service import DetectionService
 
 # ==================== Configuration ====================
 
@@ -70,10 +77,33 @@ try:
 except FileNotFoundError:
     print(f"[Server] Config not found at {CONFIG_PATH}, using defaults")
 
+# Initialize Vehicle Detector with config
+if VehicleDetectorClass:
+    try:
+        det_config = config.get("detection", {})
+        model_name = det_config.get("model", "yolov8n")
+        conf_thresh = det_config.get("confidence_threshold", 0.5)
+        
+        vehicle_detector = VehicleDetectorClass(
+            model_name=model_name, 
+            confidence_threshold=conf_thresh, 
+            device="cpu"
+        )
+        print(f"[Server] YOLO VehicleDetector loaded successfully (Model: {model_name}, Conf: {conf_thresh})")
+    except Exception as e:
+        print(f"[Server] Warning: Error initializing VehicleDetector: {e}")
+
 # Get database config
 db_config = config.get("database", {"mode": "sqlite", "sqlite_path": DATABASE_PATH})
 if db_config.get("mode") == "sqlite" and not db_config.get("sqlite_path"):
     db_config["sqlite_path"] = DATABASE_PATH
+
+# Expand environment variables in Supabase config
+if db_config.get("mode") == "supabase":
+    if db_config.get("supabase_url") == "${SUPABASE_URL}":
+        db_config["supabase_url"] = os.getenv("SUPABASE_URL")
+    if db_config.get("supabase_key") == "${SUPABASE_KEY}":
+        db_config["supabase_key"] = os.getenv("SUPABASE_KEY")
 
 # Create database instance
 db: Database = None  # Will be initialized in lifespan
@@ -636,6 +666,12 @@ async def lifespan(app: FastAPI):
     asyncio.create_task(manage_signal_cycles())
     print("[Server] Signal cycle management started")
 
+    # Start Unified Detection Engine
+    global detection_service
+    detection_service = DetectionService(db, frame_buffer, frame_locks)
+    detection_service.start()
+    print("[Server] Unified Detection Engine started")
+
     yield
 
     # Cleanup on shutdown
@@ -645,6 +681,10 @@ async def lifespan(app: FastAPI):
             await health_check_task
         except asyncio.CancelledError:
             pass
+
+    if 'detection_service' in globals() and detection_service:
+        detection_service.stop()
+        print("[Server] Unified Detection Engine stopped")
 
 
 app = FastAPI(title="SAIR Dashboard API", lifespan=lifespan)
@@ -669,7 +709,7 @@ async def get_camera(camera_id: str):
     return row_to_dict(camera)
 
 
-@app.post("/api/cameras")
+@app.post("/api/cameras", dependencies=[Depends(verify_admin)])
 async def create_camera(camera: CameraCreate):
     """Add a new camera."""
     # Check if camera already exists
@@ -687,7 +727,7 @@ async def create_camera(camera: CameraCreate):
     return {"status": "success", "id": camera.id}
 
 
-@app.put("/api/cameras/{camera_id}")
+@app.put("/api/cameras/{camera_id}", dependencies=[Depends(verify_admin)])
 async def update_camera(camera_id: str, updates: CameraUpdate):
     """Update an existing camera."""
     update_data = {
@@ -709,7 +749,7 @@ async def update_camera(camera_id: str, updates: CameraUpdate):
     return {"status": "success"}
 
 
-@app.delete("/api/cameras/{camera_id}")
+@app.delete("/api/cameras/{camera_id}", dependencies=[Depends(verify_admin)])
 async def delete_camera(camera_id: str):
     """Delete a camera."""
     success = db.delete_camera(camera_id)
@@ -945,34 +985,32 @@ async def upload_frame(camera_id: str, file: UploadFile = File(...)):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+
 @app.get("/api/cameras/{camera_id}/stream")
 async def get_camera_stream_proxy(camera_id: str):
-    """Proxy camera stream as MJPEG. Checks frame buffer first, then falls back to RTSP/OpenCV."""
+    """Proxy camera stream as MJPEG. Strictly uses the Unified Detection Engine's buffer."""
+    # Ensure camera exists
     camera = db.get_camera(camera_id)
     if not camera:
         raise HTTPException(status_code=404, detail="Camera not found")
 
-    stream_url = (
-        camera.get("stream_url") if isinstance(camera, dict) else camera["stream_url"]
-    )
-
     # Priority 1: Check if camera has buffered frames (detection engine streaming)
     if camera_id in frame_buffer:
-        print(f"[Stream] Using buffered stream for {camera_id}")
         return StreamingResponse(
             generate_buffered_stream(camera_id),
             media_type="multipart/x-mixed-replace; boundary=frame",
         )
 
-    # Priority 2: Fall back to OpenCV proxy for RTSP/HTTP sources
+    # Priority 2: Fall back to OpenCV proxy only if engine hasn't started yet or for raw streams
+    stream_url = camera.get("stream_url") if isinstance(camera, dict) else camera["stream_url"]
     if not stream_url:
         raise HTTPException(
             status_code=400, detail="Camera has no stream URL and no buffered frames"
         )
 
-    print(f"[Stream] Using OpenCV proxy for {camera_id}: {stream_url}")
+    print(f"[Stream] Engine buffer missing for {camera_id}, falling back to sync proxy (no AI)")
     return StreamingResponse(
-        generate_camera_stream_sync(stream_url),
+        generate_camera_stream_sync(stream_url, enable_detection=False),
         media_type="multipart/x-mixed-replace; boundary=frame",
     )
 
@@ -1022,7 +1060,7 @@ async def get_incidents(
     return incidents
 
 
-@app.post("/api/incidents/{incident_id}/resolve")
+@app.post("/api/incidents/{incident_id}/resolve", dependencies=[Depends(verify_token)])
 async def resolve_incident(incident_id: int):
     """Mark an incident as resolved."""
     success = db.resolve_incident(incident_id)
@@ -1032,6 +1070,30 @@ async def resolve_incident(incident_id: int):
     # Broadcast resolution
     await manager.broadcast({"type": "incident_resolved", "data": {"id": incident_id}})
 
+    return {"status": "success"}
+
+
+# ==================== User Admin Endpoints ====================
+
+class UserRoleUpdate(BaseModel):
+    role: str
+
+@app.get("/api/users", dependencies=[Depends(verify_admin)])
+async def get_users():
+    """Get all registered users. Admin only."""
+    users = db.get_users()
+    return [row_to_dict(u) for u in users]
+
+@app.put("/api/users/{user_id}/role", dependencies=[Depends(verify_admin)])
+async def update_user_role(user_id: str, updates: UserRoleUpdate):
+    """Update a user's role. Admin only."""
+    if updates.role not in ["admin", "operator"]:
+        raise HTTPException(status_code=400, detail="Invalid role")
+        
+    success = db.update_user_role(user_id, updates.role)
+    if not success:
+        raise HTTPException(status_code=500, detail="Failed to update user role")
+        
     return {"status": "success"}
 
 
@@ -1057,7 +1119,7 @@ async def get_settings():
     return defaults
 
 
-@app.put("/api/settings")
+@app.put("/api/settings", dependencies=[Depends(verify_admin)])
 async def update_settings(updates: SettingsUpdate):
     """Update settings."""
     update_data = {
@@ -1089,7 +1151,7 @@ async def get_signal(signal_id: str):
     return row_to_dict(signal)
 
 
-@app.post("/api/signals")
+@app.post("/api/signals", dependencies=[Depends(verify_admin)])
 async def create_signal(signal: SignalCreate):
     """Add a new signal."""
     existing = db.get_signal(signal.id)
@@ -1109,7 +1171,7 @@ async def create_signal(signal: SignalCreate):
     return {"status": "success", "id": signal.id}
 
 
-@app.put("/api/signals/{signal_id}")
+@app.put("/api/signals/{signal_id}", dependencies=[Depends(verify_admin)])
 async def update_signal(signal_id: str, updates: SignalUpdate):
     """Update an existing signal."""
     update_data = {
@@ -1131,7 +1193,7 @@ async def update_signal(signal_id: str, updates: SignalUpdate):
     return {"status": "success"}
 
 
-@app.post("/api/signals/{signal_id}/status")
+@app.post("/api/signals/{signal_id}/status", dependencies=[Depends(verify_token)])
 async def set_signal_status(signal_id: str, updates: Dict[str, Any]):
     """Manually set signal status (color and mode)."""
     # This endpoint specifically handles overrides
@@ -1159,7 +1221,7 @@ async def set_signal_status(signal_id: str, updates: Dict[str, Any]):
     return {"status": "success"}
 
 
-@app.delete("/api/signals/{signal_id}")
+@app.delete("/api/signals/{signal_id}", dependencies=[Depends(verify_admin)])
 async def delete_signal(signal_id: str):
     """Delete a signal."""
     success = db.delete_signal(signal_id)

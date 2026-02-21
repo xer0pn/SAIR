@@ -10,19 +10,39 @@ import { TrafficMap } from './pages/TrafficMap';
 import { Analytics } from './pages/Analytics';
 import { Settings } from './pages/Settings';
 import { SignalDetails } from './pages/SignalDetails';
+
+import { Signup } from './pages/Signup';
 import { Login } from './pages/Login';
-import { ToastContainer } from 'react-toastify';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { CameraProvider } from './context/CameraContext';
 import { IncidentProvider } from './context/IncidentContext';
+import { CameraProvider } from './context/CameraContext';
 import { SignalProvider } from './context/SignalContext';
+import { ToastContainer } from 'react-toastify';
+import 'react-toastify/dist/ReactToastify.css';
 
 // Protected Route Wrapper
-const ProtectedRoute: React.FC<{ children: React.ReactElement }> = ({ children }) => {
-  const { isAuthenticated } = useAuth();
+const ProtectedRoute: React.FC<{
+  children: React.ReactElement,
+  requiredRole?: string
+}> = ({ children, requiredRole }) => {
+  const { isAuthenticated, loading, user } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#020202] flex items-center justify-center">
+        <div className="w-10 h-10 border-2 border-yellow-400/30 border-t-yellow-400 rounded-full animate-spin"></div>
+      </div>
+    );
+  }
+
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
   }
+
+  if (requiredRole && user?.role !== requiredRole) {
+    return <Navigate to="/" replace />;
+  }
+
   return children;
 };
 
@@ -30,6 +50,7 @@ const AppRoutes: React.FC = () => {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/signup" element={<Signup />} />
       <Route path="/" element={
         <ProtectedRoute>
           <Layout />
@@ -42,7 +63,11 @@ const AppRoutes: React.FC = () => {
         <Route path="map" element={<TrafficMap />} />
         <Route path="signals/:id" element={<SignalDetails />} />
         <Route path="analytics" element={<Analytics />} />
-        <Route path="settings" element={<Settings />} />
+        <Route path="settings" element={
+          <ProtectedRoute requiredRole="admin">
+            <Settings />
+          </ProtectedRoute>
+        } />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

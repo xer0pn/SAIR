@@ -4,11 +4,12 @@ import { X, CheckCircle, Clock, MapPin, Video, FileText, Download, Share2 } from
 
 interface IncidentModalProps {
   incident: Incident;
+  userRole?: string;
   onClose: () => void;
   onResolve: (id: string) => void;
 }
 
-export const IncidentModal: React.FC<IncidentModalProps> = ({ incident, onClose, onResolve }) => {
+export const IncidentModal: React.FC<IncidentModalProps> = ({ incident, userRole, onClose, onResolve }) => {
   if (!incident) return null;
 
   return (
@@ -80,7 +81,7 @@ export const IncidentModal: React.FC<IncidentModalProps> = ({ incident, onClose,
             >
               Cancel
             </button>
-            {!incident.resolved && (
+            {!incident.resolved && userRole === 'admin' && (
               <button
                 onClick={() => {
                   onResolve(incident.id);

@@ -37,8 +37,8 @@ database:
   mode: "supabase"  # "sqlite" for local, "supabase" for cloud
   sqlite_path: "sair.db"
   # Supabase settings (required when mode: "supabase")
-  supabase_url: "https://sqsupuczlnqcywmaprpl.supabase.co"  # https://YOUR_PROJECT.supabase.co
-  supabase_key: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNxc3VwdWN6bG5xY3l3bWFwcnBsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzAyMTczNzcsImV4cCI6MjA4NTc5MzM3N30.gFteD2oTrSMucFUbK9ubAwlouaiUYUyrYoqZwPkOl3U"  # Your anon/service key from Supabase dashboard
+  supabase_url: "${SUPABASE_URL}"
+  supabase_key: "${SUPABASE_KEY}"
 
 dashboard:
   host: "0.0.0.0"

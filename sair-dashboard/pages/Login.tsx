@@ -1,25 +1,34 @@
+
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { Shield, Lock, User, ArrowRight } from 'lucide-react';
+import { Shield, Lock, User, ArrowRight, AlertCircle } from 'lucide-react';
 
 export const Login: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const { login } = useAuth();
   const navigate = useNavigate();
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
+    setError(null);
 
-    // Simulate API delay
-    setTimeout(() => {
-      login(email);
-      navigate('/');
+    try {
+      const { error } = await login(email, password);
+      if (error) {
+        setError(error.message);
+      } else {
+        navigate('/');
+      }
+    } catch (err: any) {
+      setError('An unexpected error occurred. Please try again.');
+    } finally {
       setIsLoading(false);
-    }, 1000);
+    }
   };
 
   return (
@@ -39,17 +48,25 @@ export const Login: React.FC = () => {
           <p className="text-slate-500 text-sm mt-2 font-medium">Access Control • Restricted Area</p>
         </div>
 
+        {error && (
+          <div className="mb-6 p-4 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-3 text-red-400 text-sm animate-in fade-in slide-in-from-top-2">
+            <AlertCircle className="w-5 h-5 flex-shrink-0" />
+            <p>{error}</p>
+          </div>
+        )}
+
         <form onSubmit={handleLogin} className="space-y-6">
           <div className="space-y-2">
-            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Officer ID</label>
+            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Email Address</label>
             <div className="relative group">
               <User className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-500 group-focus-within:text-yellow-400 transition-colors" />
               <input
-                type="text"
+                type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 className="w-full bg-[#111] border border-white/10 text-white rounded-xl pl-12 pr-4 py-4 focus:ring-2 focus:ring-yellow-400/50 focus:border-yellow-400/50 outline-none transition-all placeholder:text-slate-700"
-                placeholder="Enter ID"
+                placeholder="Enter email"
+                required
               />
             </div>
           </div>
@@ -64,6 +81,7 @@ export const Login: React.FC = () => {
                 onChange={(e) => setPassword(e.target.value)}
                 className="w-full bg-[#111] border border-white/10 text-white rounded-xl pl-12 pr-4 py-4 focus:ring-2 focus:ring-yellow-400/50 focus:border-yellow-400/50 outline-none transition-all placeholder:text-slate-700"
                 placeholder="Enter Passcode"
+                required
               />
             </div>
           </div>
@@ -83,6 +101,15 @@ export const Login: React.FC = () => {
             )}
           </button>
         </form>
+
+        <div className="mt-6 text-center">
+          <p className="text-slate-500 text-xs">
+            Don't have an account?{' '}
+            <Link to="/signup" className="text-yellow-400 hover:text-yellow-300 font-bold transition-colors">
+              Request Authorization
+            </Link>
+          </p>
+        </div>
 
         <div className="mt-8 pt-8 border-t border-white/5 text-center">
           <p className="text-xs text-slate-600 flex items-center justify-center font-mono">

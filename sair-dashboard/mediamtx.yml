@@ -40,3 +40,9 @@ paths:
     runOnInitRestart: yes
 
 
+
+  # Camera 6 - cars6.mp4
+  camera6:
+    source: publisher
+    runOnInit: ffmpeg -re -stream_loop -1 -i "/Users/samibadrani/Library/Mobile Documents/iCloud~md~obsidian/Documents/MemoryCloud/memory/academic/semester_7_fall_2025/graduation_project/sair_project/tests/test_videos/cars6.mp4" -vf scale=640:360 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/camera6
+    runOnInitRestart: yes

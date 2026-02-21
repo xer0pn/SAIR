@@ -84,7 +84,21 @@ export const TrafficMap: React.FC = () => {
     }
   };
 
+
   const MapEvents = () => {
+    const map = useMap();
+
+    // Effect to fit bounds when cameras change (optional)
+    React.useEffect(() => {
+      if (cameras.length > 0) {
+        const bounds = L.latLngBounds(cameras.map(c => [c.coordinates.lat, c.coordinates.lng]));
+        if (signals.length > 0) {
+          signals.forEach(s => bounds.extend([s.coordinates.lat, s.coordinates.lng]));
+        }
+        // map.fitBounds(bounds, { padding: [50, 50] }); // Maybe too aggressive
+      }
+    }, [cameras, signals, map]);
+
     useMapEvents({
       mousemove: (e) => {
         setMouseCoords(e.latlng);
@@ -94,6 +108,29 @@ export const TrafficMap: React.FC = () => {
       }
     });
     return null;
+  };
+
+  const FitBoundsButton = () => {
+    const map = useMap();
+    const handleFitBounds = () => {
+      const points: L.LatLngExpression[] = [
+        ...cameras.map(c => [c.coordinates.lat, c.coordinates.lng] as L.LatLngExpression),
+        ...signals.map(s => [s.coordinates.lat, s.coordinates.lng] as L.LatLngExpression)
+      ];
+      if (points.length > 0) {
+        map.fitBounds(L.latLngBounds(points), { padding: [50, 50] });
+      }
+    };
+
+    return (
+      <button
+        onClick={handleFitBounds}
+        className="absolute bottom-24 right-4 z-[401] bg-black/80 backdrop-blur-md p-3 rounded-xl border border-white/10 shadow-xl text-yellow-400 hover:text-yellow-300 transition-colors"
+        title="Fit All to View"
+      >
+        <MapPin className="w-5 h-5" />
+      </button>
+    );
   };
 
   return (
@@ -130,6 +167,7 @@ export const TrafficMap: React.FC = () => {
           zoomControl={false}
         >
           <MapEvents />
+          <FitBoundsButton />
           {/* Dark Matter Tiles for Glossy Black Look */}
           <TileLayer
             attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
@@ -226,44 +264,40 @@ export const TrafficMap: React.FC = () => {
                       <button
                         onClick={() => handleQuickSignalControl(sig.id, SignalStatus.RED, SignalMode.MANUAL)}
                         disabled={controllingSignal === sig.id}
-                        className={`py-1.5 rounded text-[9px] font-bold transition-all ${
-                          sig.status === 'RED' && sig.mode === 'MANUAL'
+                        className={`py-1.5 rounded text-[9px] font-bold transition-all ${sig.status === 'RED' && sig.mode === 'MANUAL'
                             ? 'bg-red-500 text-white'
                             : 'bg-red-500/20 text-red-400 hover:bg-red-500/30'
-                        } disabled:opacity-50`}
+                          } disabled:opacity-50`}
                       >
                         {controllingSignal === sig.id ? <Loader2 className="w-3 h-3 animate-spin mx-auto" /> : 'RED'}
                       </button>
                       <button
                         onClick={() => handleQuickSignalControl(sig.id, SignalStatus.YELLOW, SignalMode.MANUAL)}
                         disabled={controllingSignal === sig.id}
-                        className={`py-1.5 rounded text-[9px] font-bold transition-all ${
-                          sig.status === 'YELLOW' && sig.mode === 'MANUAL'
+                        className={`py-1.5 rounded text-[9px] font-bold transition-all ${sig.status === 'YELLOW' && sig.mode === 'MANUAL'
                             ? 'bg-yellow-500 text-black'
                             : 'bg-yellow-500/20 text-yellow-400 hover:bg-yellow-500/30'
-                        } disabled:opacity-50`}
+                          } disabled:opacity-50`}
                       >
                         {controllingSignal === sig.id ? <Loader2 className="w-3 h-3 animate-spin mx-auto" /> : 'YEL'}
                       </button>
                       <button
                         onClick={() => handleQuickSignalControl(sig.id, SignalStatus.GREEN, SignalMode.MANUAL)}
                         disabled={controllingSignal === sig.id}
-                        className={`py-1.5 rounded text-[9px] font-bold transition-all ${
-                          sig.status === 'GREEN' && sig.mode === 'MANUAL'
+                        className={`py-1.5 rounded text-[9px] font-bold transition-all ${sig.status === 'GREEN' && sig.mode === 'MANUAL'
                             ? 'bg-green-500 text-white'
                             : 'bg-green-500/20 text-green-400 hover:bg-green-500/30'
-                        } disabled:opacity-50`}
+                          } disabled:opacity-50`}
                       >
                         {controllingSignal === sig.id ? <Loader2 className="w-3 h-3 animate-spin mx-auto" /> : 'GRN'}
                       </button>
                       <button
                         onClick={() => handleQuickSignalControl(sig.id, sig.status, SignalMode.AUTO)}
                         disabled={controllingSignal === sig.id || sig.mode === 'AUTO'}
-                        className={`py-1.5 rounded text-[9px] font-bold transition-all ${
-                          sig.mode === 'AUTO'
+                        className={`py-1.5 rounded text-[9px] font-bold transition-all ${sig.mode === 'AUTO'
                             ? 'bg-blue-500 text-white'
                             : 'bg-blue-500/20 text-blue-400 hover:bg-blue-500/30'
-                        } disabled:opacity-50`}
+                          } disabled:opacity-50`}
                       >
                         AUTO
                       </button>

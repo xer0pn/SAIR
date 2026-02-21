@@ -102,6 +102,18 @@ class Database(ABC):
         """Delete a traffic signal."""
         pass
 
+    # ==================== User Methods ====================
+
+    @abstractmethod
+    def get_users(self) -> List[Dict[str, Any]]:
+        """Get all registered users."""
+        pass
+
+    @abstractmethod
+    def update_user_role(self, user_id: str, new_role: str) -> bool:
+        """Update a user's role."""
+        pass
+
 
 class SQLiteDatabase(Database):
     """SQLite database for local development and testing."""
@@ -200,6 +212,17 @@ class SQLiteDatabase(Database):
                 schedule TEXT DEFAULT '[]',
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                 updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+        ''')
+
+        # Users/Profiles mock table for SQLite mode
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS profiles (
+                id TEXT PRIMARY KEY,
+                full_name TEXT,
+                role TEXT DEFAULT 'operator',
+                email TEXT,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
             )
         ''')
 
@@ -604,6 +627,36 @@ class SQLiteDatabase(Database):
             print(f"[SQLiteDB] Error deleting signal: {e}")
             return False
 
+    # ==================== User Methods ====================
+
+    def get_users(self) -> List[Dict[str, Any]]:
+        """Get all registered users."""
+        try:
+            conn = sqlite3.connect(self.db_path)
+            cursor = conn.cursor()
+            cursor.execute('SELECT * FROM profiles ORDER BY created_at DESC')
+            rows = cursor.fetchall()
+            users = [self._row_to_dict(row, cursor) for row in rows]
+            conn.close()
+            return users
+        except Exception as e:
+            print(f"[SQLiteDB] Error getting users: {e}")
+            return []
+
+    def update_user_role(self, user_id: str, new_role: str) -> bool:
+        """Update a user's role."""
+        try:
+            conn = sqlite3.connect(self.db_path)
+            cursor = conn.cursor()
+            cursor.execute('UPDATE profiles SET role = ? WHERE id = ?', (new_role, user_id))
+            conn.commit()
+            success = cursor.rowcount > 0
+            conn.close()
+            return success
+        except Exception as e:
+            print(f"[SQLiteDB] Error updating user role: {e}")
+            return False
+
 
 class SupabaseDatabase(Database):
     """Supabase cloud database for production deployment.
@@ -912,6 +965,26 @@ class SupabaseDatabase(Database):
             return response.data is not None and len(response.data) > 0
         except Exception as e:
             print(f"[SupabaseDB] Error deleting signal: {e}")
+            return False
+
+    # ==================== User Methods ====================
+
+    def get_users(self) -> List[Dict[str, Any]]:
+        """Get all registered users."""
+        try:
+            response = self.client.table("profiles").select("*").order('created_at', desc=True).execute()
+            return response.data if response.data else []
+        except Exception as e:
+            print(f"[SupabaseDB] Error getting users: {e}")
+            return []
+
+    def update_user_role(self, user_id: str, new_role: str) -> bool:
+        """Update a user's role."""
+        try:
+            response = self.client.table("profiles").update({"role": new_role}).eq('id', user_id).execute()
+            return response.data is not None and len(response.data) > 0
+        except Exception as e:
+            print(f"[SupabaseDB] Error updating user role: {e}")
             return False
 
 

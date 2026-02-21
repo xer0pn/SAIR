@@ -5,9 +5,11 @@ import { AlertTriangle, Clock, MapPin, CheckCircle, ExternalLink, Filter, Search
 import { IncidentModal } from '../components/IncidentModal';
 import { toast } from 'react-toastify';
 import { useIncidents } from '../context/IncidentContext';
+import { useAuth } from '../context/AuthContext';
 
 export const IncidentLog: React.FC = () => {
   const { incidents, resolveIncident, fetchWithFilters, isLoading } = useIncidents();
+  const { user } = useAuth();
   const [filter, setFilter] = useState<'ALL' | 'ACTIVE' | 'RESOLVED'>('ALL');
   const [selectedIncident, setSelectedIncident] = useState<Incident | null>(null);
   const [startDate, setStartDate] = useState('');
@@ -199,6 +201,7 @@ export const IncidentLog: React.FC = () => {
       {selectedIncident && (
         <IncidentModal
           incident={selectedIncident}
+          userRole={user?.role}
           onClose={() => setSelectedIncident(null)}
           onResolve={handleResolve}
         />

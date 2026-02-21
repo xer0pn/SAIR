@@ -1,8 +1,31 @@
+
 /**
  * API Service - REST API client for SAIR Dashboard
  */
 
+import { supabase } from './supabaseClient';
+
 const API_BASE = '/api';
+
+// ==================== Helper ====================
+
+async function request(url: string, options: RequestInit = {}) {
+    const { data: { session } } = await supabase.auth.getSession();
+    const headers = {
+        ...options.headers,
+        'Authorization': session ? `Bearer ${session.access_token}` : '',
+        'Content-Type': 'application/json',
+    };
+
+    const response = await fetch(url, { ...options, headers });
+
+    if (response.status === 401) {
+        // Optional: handle session expiry / logout
+        console.warn('Unauthorized request - session may have expired');
+    }
+
+    return response;
+}
 
 // ==================== Types ====================
 
@@ -75,21 +98,20 @@ export interface Analytics {
 
 // Cameras
 export async function getCameras(): Promise<Camera[]> {
-    const res = await fetch(`${API_BASE}/cameras`);
+    const res = await request(`${API_BASE}/cameras`);
     if (!res.ok) throw new Error('Failed to fetch cameras');
     return res.json();
 }
 
 export async function getCamera(id: string): Promise<Camera> {
-    const res = await fetch(`${API_BASE}/cameras/${id}`);
+    const res = await request(`${API_BASE}/cameras/${id}`);
     if (!res.ok) throw new Error('Camera not found');
     return res.json();
 }
 
 export async function createCamera(camera: Omit<Camera, 'created_at'>): Promise<{ status: string; id: string }> {
-    const res = await fetch(`${API_BASE}/cameras`, {
+    const res = await request(`${API_BASE}/cameras`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(camera),
     });
     if (!res.ok) throw new Error('Failed to create camera');
@@ -97,9 +119,8 @@ export async function createCamera(camera: Omit<Camera, 'created_at'>): Promise<
 }
 
 export async function updateCamera(id: string, updates: Partial<Camera>): Promise<{ status: string }> {
-    const res = await fetch(`${API_BASE}/cameras/${id}`, {
+    const res = await request(`${API_BASE}/cameras/${id}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updates),
     });
     if (!res.ok) throw new Error('Failed to update camera');
@@ -107,7 +128,7 @@ export async function updateCamera(id: string, updates: Partial<Camera>): Promis
 }
 
 export async function deleteCamera(id: string): Promise<{ status: string }> {
-    const res = await fetch(`${API_BASE}/cameras/${id}`, { method: 'DELETE' });
+    const res = await request(`${API_BASE}/cameras/${id}`, { method: 'DELETE' });
     if (!res.ok) throw new Error('Failed to delete camera');
     return res.json();
 }
@@ -119,9 +140,8 @@ export interface StreamValidationResult {
 }
 
 export async function validateStreamUrl(url: string): Promise<StreamValidationResult> {
-    const res = await fetch(`${API_BASE}/cameras/validate-stream`, {
+    const res = await request(`${API_BASE}/cameras/validate-stream`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url }),
     });
     if (!res.ok) throw new Error('Failed to validate stream');
@@ -136,7 +156,7 @@ export interface CameraHealthResult {
 }
 
 export async function checkCameraHealth(id: string): Promise<CameraHealthResult> {
-    const res = await fetch(`${API_BASE}/cameras/${id}/health`);
+    const res = await request(`${API_BASE}/cameras/${id}/health`);
     if (!res.ok) throw new Error('Failed to check camera health');
     return res.json();
 }
@@ -155,28 +175,51 @@ export async function getIncidents(filters: IncidentFilters = {}): Promise<Incid
     if (status) params.append('status', status);
     if (startDate) params.append('start_date', startDate);
     if (endDate) params.append('end_date', endDate);
-    const res = await fetch(`${API_BASE}/incidents?${params}`);
+    const res = await request(`${API_BASE}/incidents?${params}`);
     if (!res.ok) throw new Error('Failed to fetch incidents');
     return res.json();
 }
 
 export async function resolveIncident(id: number): Promise<{ status: string }> {
-    const res = await fetch(`${API_BASE}/incidents/${id}/resolve`, { method: 'POST' });
+    const res = await request(`${API_BASE}/incidents/${id}/resolve`, { method: 'POST' });
     if (!res.ok) throw new Error('Failed to resolve incident');
+    return res.json();
+}
+
+// Users
+export interface UserProfile {
+    id: string;
+    full_name?: string;
+    role: 'admin' | 'operator';
+    email?: string;
+    created_at?: string;
+}
+
+export async function getUsers(): Promise<UserProfile[]> {
+    const res = await request(`${API_BASE}/users`);
+    if (!res.ok) throw new Error('Failed to fetch users');
+    return res.json();
+}
+
+export async function updateUserRole(userId: string, role: string): Promise<{ status: string }> {
+    const res = await request(`${API_BASE}/users/${userId}/role`, {
+        method: 'PUT',
+        body: JSON.stringify({ role }),
+    });
+    if (!res.ok) throw new Error('Failed to update user role');
     return res.json();
 }
 
 // Settings
 export async function getSettings(): Promise<Settings> {
-    const res = await fetch(`${API_BASE}/settings`);
+    const res = await request(`${API_BASE}/settings`);
     if (!res.ok) throw new Error('Failed to fetch settings');
     return res.json();
 }
 
 export async function updateSettings(settings: Partial<Settings>): Promise<{ status: string }> {
-    const res = await fetch(`${API_BASE}/settings`, {
+    const res = await request(`${API_BASE}/settings`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(settings),
     });
     if (!res.ok) throw new Error('Failed to update settings');
@@ -186,43 +229,42 @@ export async function updateSettings(settings: Partial<Settings>): Promise<{ sta
 // Traffic & Analytics
 export async function getHourlyTraffic(cameraId?: string): Promise<TrafficData[]> {
     const params = cameraId ? `?camera_id=${cameraId}` : '';
-    const res = await fetch(`${API_BASE}/traffic/hourly${params}`);
+    const res = await request(`${API_BASE}/traffic/hourly${params}`);
     if (!res.ok) throw new Error('Failed to fetch traffic data');
     return res.json();
 }
 
 export async function getAnalytics(): Promise<Analytics> {
-    const res = await fetch(`${API_BASE}/analytics`);
+    const res = await request(`${API_BASE}/analytics`);
     if (!res.ok) throw new Error('Failed to fetch analytics');
     return res.json();
 }
 
 // System Status
 export async function getStatus(): Promise<Record<string, unknown>> {
-    const res = await fetch(`${API_BASE}/status`);
+    const res = await request(`${API_BASE}/status`);
     if (!res.ok) throw new Error('Failed to fetch status');
     return res.json();
 }
 
 // Health Check
 export async function healthCheck(): Promise<{ status: string; timestamp: string }> {
-    const res = await fetch('/health');
+    const res = await request('/health');
     if (!res.ok) throw new Error('Health check failed');
     return res.json();
 }
 
 // Emergency Response
 export async function triggerTestEmergency(): Promise<{ status: string; dispatch: EmergencyDispatch }> {
-    const res = await fetch(`${API_BASE}/emergency/test`, { method: 'POST' });
+    const res = await request(`${API_BASE}/emergency/test`, { method: 'POST' });
     if (!res.ok) throw new Error('Failed to trigger test emergency');
     return res.json();
 }
 
 // Signal Batch Control
 export async function setAllSignalsStatus(status: 'RED' | 'YELLOW' | 'GREEN'): Promise<{ status: string; count: number; signal_status: string }> {
-    const res = await fetch(`${API_BASE}/signals/all/status`, {
+    const res = await request(`${API_BASE}/signals/all/status`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status }),
     });
     if (!res.ok) throw new Error('Failed to set all signals status');
@@ -230,7 +272,7 @@ export async function setAllSignalsStatus(status: 'RED' | 'YELLOW' | 'GREEN'): P
 }
 
 export async function setAllSignalsAuto(): Promise<{ status: string; count: number }> {
-    const res = await fetch(`${API_BASE}/signals/all/auto`, { method: 'POST' });
+    const res = await request(`${API_BASE}/signals/all/auto`, { method: 'POST' });
     if (!res.ok) throw new Error('Failed to set all signals to auto');
     return res.json();
 }
