@@ -11,7 +11,7 @@ detection:
   # - Catches partially occluded vehicles (common in congested traffic)
   # - Filters obvious false positives
   # - Lower than 0.5 = too many false positives, higher = misses occluded cars
-  confidence_threshold: 0.3
+  confidence_threshold: 0.7
   # Time before a stopped vehicle triggers accident detection
   stationary_threshold_seconds: 60
   # Vehicle classes from COCO dataset
