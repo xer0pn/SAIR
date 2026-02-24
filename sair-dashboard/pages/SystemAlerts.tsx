@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { Bell, AlertTriangle, AlertCircle, CheckCircle, Clock, RefreshCw, Filter, X, Check, Trash2, Monitor, Wifi, WifiOff, Cpu, Database, Zap } from 'lucide-react';
 import { useAlerts } from '../context/AlertContext';
 import { SystemAlert } from '../types';
+import { createTestMalfunctionAlert } from '../services/api';
 import { toast } from 'react-toastify';
 
 const getRelativeTime = (timestamp: string): string => {
@@ -60,6 +61,20 @@ export const SystemAlerts: React.FC = () => {
   const { alerts, summary, isLoading, refreshAlerts, acknowledgeAlert, resolveAlert, deleteAlert } = useAlerts();
   const [filter, setFilter] = useState<'ALL' | 'active' | 'acknowledged' | 'resolved'>('ALL');
   const [severityFilter, setSeverityFilter] = useState<'ALL' | 'critical' | 'warning' | 'info'>('ALL');
+  const [isTestingMalfunction, setIsTestingMalfunction] = useState(false);
+
+  const handleTestMalfunction = async () => {
+    try {
+      setIsTestingMalfunction(true);
+      await createTestMalfunctionAlert();
+      toast.success('Test malfunction alert created');
+      refreshAlerts();
+    } catch (error) {
+      toast.error('Failed to create test malfunction alert');
+    } finally {
+      setIsTestingMalfunction(false);
+    }
+  };
 
   const handleAcknowledge = async (id: number) => {
     try {
@@ -129,6 +144,14 @@ export const SystemAlerts: React.FC = () => {
           <p className="text-xs text-slate-500 mt-1 uppercase tracking-wider">Centralized monitoring dashboard for system issues</p>
         </div>
         <div className="flex items-center gap-3">
+          <button
+            onClick={handleTestMalfunction}
+            disabled={isTestingMalfunction}
+            className="flex items-center gap-2 px-4 py-2 bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 rounded-xl text-red-400 hover:text-red-300 transition-all disabled:opacity-50"
+          >
+            <AlertTriangle className={`w-4 h-4 ${isTestingMalfunction ? 'animate-pulse' : ''}`} />
+            <span className="text-sm font-medium">Test Malfunction</span>
+          </button>
           <button
             onClick={() => refreshAlerts()}
             disabled={isLoading}

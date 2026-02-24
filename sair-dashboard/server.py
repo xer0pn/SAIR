@@ -505,13 +505,21 @@ async def check_camera_health():
                     )
 
                     if new_status == "offline":
-                        create_system_alert(
+                        alert_id = create_system_alert(
                             alert_type="camera_offline",
                             severity="critical",
                             source_id=camera_id,
                             source_name=camera_name,
                             message=f"Camera '{camera_name}' went offline: {message}",
                         )
+
+                        # Broadcast malfunction alert so frontend shows toast/sound/push
+                        if alert_id:
+                            new_alert = get_system_alerts_from_db(limit=1)
+                            if new_alert:
+                                await manager.broadcast(
+                                    {"type": "system_alert", "data": new_alert[0]}
+                                )
 
                     # Broadcast status change
                     await manager.broadcast(
@@ -1428,6 +1436,55 @@ async def create_system_alert_endpoint(alert: SystemAlertCreate):
     await manager.broadcast({"type": "system_alert", "data": alert_data})
 
     return {"status": "success", "id": alert_id}
+
+
+@app.post("/api/system-alerts/test")
+async def create_test_system_alert():
+    """Create a randomized test malfunction alert for testing the notification pipeline."""
+    import random
+
+    alert_types = [
+        ("camera_offline", "Camera '{source}' has gone offline unexpectedly"),
+        ("camera_stream_error", "Stream feed from '{source}' is corrupted or unreachable"),
+        ("signal_failure", "Traffic signal '{source}' is not responding to commands"),
+        ("ai_detection_error", "AI detection module failed on '{source}': model inference timeout"),
+        ("database_error", "Database connection pool exhausted for '{source}'"),
+        ("server_warning", "High CPU usage detected on '{source}' processing node"),
+    ]
+    severities = ["info", "warning", "critical"]
+    sources = [
+        ("CAM-001", "Highway Camera 1"),
+        ("CAM-002", "Intersection Camera 2"),
+        ("SIG-001", "Main St Signal"),
+        ("SIG-002", "Highway Ramp Signal"),
+        ("AI-ENGINE", "AI Detection Engine"),
+        ("DB-PRIMARY", "Primary Database"),
+    ]
+
+    alert_type, message_template = random.choice(alert_types)
+    severity = random.choice(severities)
+    source_id, source_name = random.choice(sources)
+    message = message_template.format(source=source_name)
+
+    alert_id = create_system_alert(
+        alert_type=alert_type,
+        severity=severity,
+        source_id=source_id,
+        source_name=source_name,
+        message=message,
+    )
+
+    if not alert_id:
+        raise HTTPException(status_code=500, detail="Failed to create test alert")
+
+    new_alert = get_system_alerts_from_db(limit=1)
+    alert_data = new_alert[0] if new_alert else None
+
+    await manager.broadcast({"type": "system_alert", "data": alert_data})
+
+    print(f"[SystemAlerts] Test malfunction alert created: {alert_type} ({severity})")
+
+    return {"status": "success", "id": alert_id, "data": alert_data}
 
 
 @app.post("/api/system-alerts/{alert_id}/acknowledge")

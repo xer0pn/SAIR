@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, Video, AlertTriangle, Map, Menu, Bell, User, Settings, LogOut, BarChart3, Wifi, WifiOff, ChevronRight, Ambulance, Info, Siren, MapPin, Clock, BellRing } from 'lucide-react';
+import { LayoutDashboard, Video, AlertTriangle, Map, Menu, Bell, User, Settings, LogOut, BarChart3, Wifi, WifiOff, ChevronRight, Ambulance, Info, Siren, MapPin, Clock, BellRing, AlertCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useIncidents } from '../context/IncidentContext';
 import { useAlerts } from '../context/AlertContext';
-import { IncidentSeverity, EmergencyDispatchStatus } from '../types';
+import { IncidentSeverity, EmergencyDispatchStatus, SystemAlert } from '../types';
 import { toast } from 'react-toastify';
-import { getSeverityToastConfig, playAlertSound, showPushNotification, isNotificationEnabled } from '../utils/notifications';
+import { getSeverityToastConfig, playAlertSound, showPushNotification, isNotificationEnabled, isSoundEnabled } from '../utils/notifications';
+import { socketService, WebSocketMessage } from '../services/socket';
 
 const getRelativeTime = (timestamp: string): string => {
   const now = new Date().getTime();
@@ -109,6 +110,66 @@ export const Layout: React.FC = () => {
       }
     }
   }, [incidents]);
+
+  // Show toast for new system alerts (malfunction notifications)
+  useEffect(() => {
+    const unsubscribe = socketService.onMessage((message: WebSocketMessage) => {
+      if (message.type !== 'system_alert' || !message.data) return;
+      if (!isNotificationEnabled()) return;
+
+      const alert = message.data as SystemAlert;
+      const severity = alert.severity;
+
+      const severityIcon = severity === 'critical'
+        ? <AlertTriangle className="w-4 h-4 text-red-400 animate-pulse" />
+        : severity === 'warning'
+        ? <AlertCircle className="w-4 h-4 text-orange-400" />
+        : <Info className="w-4 h-4 text-blue-400" />;
+
+      const toastFn = severity === 'critical' ? toast.error : severity === 'warning' ? toast.warn : toast.info;
+
+      toastFn(
+        <div className="flex flex-col">
+          <div className="flex items-center gap-2 mb-1">
+            {severityIcon}
+            <span className={`font-bold ${severity === 'critical' ? 'text-red-400' : severity === 'warning' ? 'text-orange-400' : 'text-blue-400'}`}>
+              System Malfunction
+            </span>
+          </div>
+          <span className="text-sm text-slate-200">{alert.alert_type.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}</span>
+          <span className="text-xs text-slate-400 mt-1">{alert.message}</span>
+          {alert.source_name && (
+            <span className="text-xs text-slate-500 mt-1">Source: {alert.source_name}</span>
+          )}
+        </div>,
+        {
+          position: "top-right",
+          autoClose: severity === 'critical' ? 10000 : severity === 'warning' ? 7000 : 4000,
+          hideProgressBar: false,
+          closeOnClick: true,
+          pauseOnHover: true,
+          draggable: true,
+          theme: "dark",
+          icon: severityIcon,
+          toastId: `system-alert-${alert.id}`,
+        }
+      );
+
+      if ((severity === 'warning' || severity === 'critical') && isSoundEnabled()) {
+        playAlertSound(severity === 'critical' ? IncidentSeverity.CRITICAL : IncidentSeverity.HIGH);
+      }
+
+      if (severity === 'critical') {
+        showPushNotification(
+          `SYSTEM MALFUNCTION - ${alert.alert_type.replace(/_/g, ' ').toUpperCase()}`,
+          alert.message,
+          { tag: `system-alert-${alert.id}`, requireInteraction: true }
+        );
+      }
+    });
+
+    return () => unsubscribe();
+  }, []);
 
   // Show toast for new emergency dispatches
   useEffect(() => {

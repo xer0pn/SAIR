@@ -302,6 +302,12 @@ export async function getSystemAlerts(filters: SystemAlertFilters = {}): Promise
     return res.json();
 }
 
+export async function createTestMalfunctionAlert(): Promise<{ status: string; id: number; data: SystemAlert }> {
+    const res = await fetch(`${API_BASE}/system-alerts/test`, { method: 'POST' });
+    if (!res.ok) throw new Error('Failed to create test malfunction alert');
+    return res.json();
+}
+
 export async function acknowledgeSystemAlert(id: number): Promise<{ status: string }> {
     const res = await fetch(`${API_BASE}/system-alerts/${id}/acknowledge`, { method: 'POST' });
     if (!res.ok) throw new Error('Failed to acknowledge alert');
