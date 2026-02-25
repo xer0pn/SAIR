@@ -2,7 +2,7 @@
 
 SAIR is a state-of-the-art AI surveillance dashboard designed to detect traffic accidents and congestion in real-time. It integrates YOLOv8 computer vision, an RTSP streaming infrastructure, and a modern React dashboard.
 
----
+--
 
 ## Quick Start (One-Click Run)
 
