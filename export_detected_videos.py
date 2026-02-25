@@ -286,38 +286,45 @@ def main():
     output_dir.mkdir(parents=True, exist_ok=True)
 
     # Process specific test videos
-    # Process specific test videos
     video_files = [
-        # "cars3.mp4",
+        "cars1.mp4",
+        "cars2.mp4",
         "cars6.mp4",
-        # "Cars5.mp4",
+        "car4.mp4",
+        "Cars5.mp4",
+        "Cars_Normal_&_Sudden stop.mp4",
+        "Accident & Normal.mp4",
+        "Accident.mp4",
+        "Normal.mp4",
+        "Stop.mp4",
     ]
-    
-    # Process the first video in the list for now
-    input_file = video_files[0]
-    output_file = f"{Path(input_file).stem}_detected.mp4"
-    
-    inp = videos_dir / input_file
-    out = output_dir / output_file
-    
-    if not inp.exists():
-        print(f"\n  ERROR: {input_file} not found in {videos_dir}")
-        print(f"  Exiting...")
-        return
-    
-    print(f"\n  Processing: {input_file}")
-    print(f"  Output to: {output_dir / output_file}")
-    
-    ok = process_video(str(inp), str(out), config)
-    
+
+    results = []
+    for input_file in video_files:
+        output_file = f"{Path(input_file).stem}_detected.mp4"
+
+        inp = videos_dir / input_file
+        out_path = output_dir / output_file
+
+        if not inp.exists():
+            print(f"\n  SKIP: {input_file} not found in {videos_dir}")
+            results.append((input_file, False))
+            continue
+
+        print(f"\n  Processing: {input_file}")
+        print(f"  Output to: {out_path}")
+
+        ok = process_video(str(inp), str(out_path), config)
+        results.append((input_file, ok))
+
     print("\n" + "=" * 64)
-    print("  RESULT")
+    print("  RESULTS")
     print("=" * 64)
-    if ok:
-        print(f"  ✓  {input_file} → {output_file}")
-        print(f"\n  Detection video saved to: tests/test_detection/")
-    else:
-        print(f"  ✗  {input_file} — FAILED")
+    for name, ok in results:
+        stem = Path(name).stem
+        tag = "✓" if ok else "✗"
+        print(f"  {tag}  {name} → {stem}_detected.mp4")
+    print(f"\n  Detection videos saved to: tests/test_detection/")
 
 
 
