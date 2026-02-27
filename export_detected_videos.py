@@ -287,16 +287,9 @@ def main():
 
     # Process specific test videos
     video_files = [
-        "cars1.mp4",
-        "cars2.mp4",
-        "cars6.mp4",
-        "car4.mp4",
-        "Cars5.mp4",
-        "Cars_Normal_&_Sudden stop.mp4",
-        "Accident & Normal.mp4",
-        "Accident.mp4",
-        "Normal.mp4",
-        "Stop.mp4",
+        "Car Accident.mp4",
+        "Car Normal.mp4",
+        "Car Stop.mp4",
     ]
 
     results = []
