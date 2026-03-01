@@ -1,9 +1,11 @@
-const { execSync } = require('child_process');
-
-try {
-  // Use a simple phantom script or just fetch the page and parse it
-  const output = execSync('curl -s http://localhost:5173/index.tsx').toString();
-  console.log('Successfully fetched index.tsx from dev server');
-} catch (e) {
-  console.error("Failed to fetch.");
-}
+const puppeteer = require('puppeteer');
+(async () => {
+  const browser = await puppeteer.launch();
+  const page = await browser.newPage();
+  page.on('console', msg => console.log('PAGE LOG:', msg.text()));
+  page.on('requestfailed', request => {
+    console.log('REQUEST FAILED:', request.url(), request.failure().errorText);
+  });
+  await page.goto('http://localhost:5173', { waitUntil: 'networkidle2' });
+  await browser.close();
+})();

@@ -1,0 +1,11 @@
+# MediaMTX configuration — avoid port 8000 clash with SAIR server
+rtspAddress: :8554
+rtpAddress: :8002
+rtcpAddress: :8003
+rtmpAddress: :1935
+hlsAddress: :8888
+webrtcAddress: :8889
+
+# Allow any RTSP path dynamically
+paths:
+  all:

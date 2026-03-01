@@ -38,11 +38,6 @@ export const IncidentModal: React.FC<IncidentModalProps> = ({ incident, userRole
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-8 space-y-8 scroll-smooth bg-[#0a0a0a]">
 
-          {/* Snapshot Area */}
-          <div className="aspect-video w-full bg-black rounded-2xl overflow-hidden relative group border border-white/10 shadow-2xl">
-            <img src={incident.thumbnailUrl} alt="Evidence" className="w-full h-full object-cover opacity-80" />
-
-          </div>
 
           <div className="grid grid-cols-2 gap-4">
             <div className="p-5 bg-white/5 rounded-2xl border border-white/5">

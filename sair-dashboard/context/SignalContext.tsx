@@ -2,6 +2,15 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { Signal, SignalStatus, SignalMode } from '../types';
 import { socketService } from '../services/socket';
 import { setAllSignalsStatus as apiSetAllSignalsStatus, setAllSignalsAuto as apiSetAllSignalsAuto } from '../services/api';
+import { supabase } from '../services/supabaseClient';
+
+const getAuthHeaders = async () => {
+    const { data: { session } } = await supabase.auth.getSession();
+    return {
+        'Content-Type': 'application/json',
+        'Authorization': session ? `Bearer ${session.access_token}` : ''
+    };
+};
 
 interface SignalContextType {
     signals: Signal[];
@@ -23,7 +32,8 @@ export const SignalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const fetchSignals = useCallback(async () => {
         try {
-            const response = await fetch('/api/signals');
+            const headers = await getAuthHeaders();
+            const response = await fetch('/api/signals', { headers });
             if (response.ok) {
                 const data = await response.json();
                 // Map backend snake_case to frontend camelCase
@@ -79,9 +89,10 @@ export const SignalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const addSignal = async (signal: Omit<Signal, 'status' | 'mode'>) => {
         try {
+            const headers = await getAuthHeaders();
             const response = await fetch('/api/signals', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers,
                 body: JSON.stringify({
                     id: signal.id,
                     name: signal.name,
@@ -130,9 +141,10 @@ export const SignalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 delete mappedUpdates.redDuration;
             }
 
+            const headers = await getAuthHeaders();
             const response = await fetch(`/api/signals/${id}`, {
                 method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
+                headers,
                 body: JSON.stringify(mappedUpdates),
             });
             if (response.ok) {
@@ -147,9 +159,10 @@ export const SignalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const setSignalStatus = async (id: string, status: SignalStatus, mode?: SignalMode) => {
         try {
+            const headers = await getAuthHeaders();
             const response = await fetch(`/api/signals/${id}/status`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers,
                 body: JSON.stringify({ status, mode }),
             });
             if (response.ok) {
@@ -164,8 +177,10 @@ export const SignalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const deleteSignal = async (id: string) => {
         try {
+            const headers = await getAuthHeaders();
             const response = await fetch(`/api/signals/${id}`, {
                 method: 'DELETE',
+                headers,
             });
             if (response.ok) {
                 await fetchSignals();

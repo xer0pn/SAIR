@@ -20,7 +20,19 @@ const mockNavigate = vi.fn();
 vi.mock('react-router-dom', () => ({
     useNavigate: () => mockNavigate,
     Link: ({ children, to }: { children: React.ReactNode; to: string }) => children,
+    NavLink: ({ children, to, className }: any) => {
+        // NavLink might pass `isActive` inside a function child
+        if (typeof children === 'function') {
+            return children({ isActive: false });
+        }
+        return children;
+    },
     BrowserRouter: ({ children }: { children: React.ReactNode }) => children,
+    MemoryRouter: ({ children }: { children: React.ReactNode }) => children,
+    Routes: ({ children }: { children: React.ReactNode }) => children,
+    Route: ({ children }: { children: React.ReactNode, path?: string, element?: React.ReactNode }) => children,
+    Outlet: ({ children }: { children?: React.ReactNode }) => children || null,
+    useLocation: () => ({ pathname: '/' }),
 }));
 
 // ─── Mock Supabase Client ───────────────────────────────────────────
@@ -123,3 +135,11 @@ Object.defineProperty(globalThis, 'AudioContext', {
 
 // ─── Export mocks for use in tests ──────────────────────────────────
 export { mockNavigate };
+
+// ─── Mock ResizeObserver for Leaflet maps ───────────────────────────
+class ResizeObserverMock {
+    observe() { }
+    unobserve() { }
+    disconnect() { }
+}
+globalThis.ResizeObserver = ResizeObserverMock as any;

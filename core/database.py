@@ -231,6 +231,7 @@ class SQLiteDatabase(Database):
 
     def _row_to_dict(self, row: tuple, cursor: sqlite3.Cursor) -> Dict[str, Any]:
         """Convert a database row to dictionary."""
+        columns = [col[0] for col in cursor.description]
         result = dict(zip(columns, row))
         # Parse JSON fields
         for json_field in ['metadata', 'schedule']:

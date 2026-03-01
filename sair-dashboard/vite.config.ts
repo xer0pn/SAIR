@@ -12,7 +12,7 @@ export default defineConfig(({ mode }) => {
       environment: 'jsdom',
       globals: true,
       setupFiles: ['./__test_setup.ts'],
-      include: ['./__tests__/**/*.test.{ts,tsx}'],
+      include: ['./__tests__/**/*.test.{ts,tsx}', './__integration_tests__/**/*.test.{ts,tsx}', './__system_tests__/**/*.test.{ts,tsx}'],
       css: false,
     },
     server: {
