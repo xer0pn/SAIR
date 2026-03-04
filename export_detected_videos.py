@@ -290,6 +290,7 @@ def main():
         "Car Accident.mp4",
         "Car Normal.mp4",
         "Car Stop.mp4",
+        "Car_Stop_v2.mp4",
     ]
 
     results = []
