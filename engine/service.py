@@ -4,6 +4,7 @@ import time
 import cv2
 import logging
 import os
+import yaml
 from typing import Dict, List, Optional
 from datetime import datetime
 
@@ -15,6 +16,26 @@ from detection.accident_detector import AccidentDetector
 # Set up logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("DetectionEngine")
+
+def _load_detection_config() -> dict:
+    """Read detection settings from config/config.yaml."""
+    try:
+        config_path = os.path.join(os.path.dirname(__file__), '..', 'config', 'config.yaml')
+        with open(config_path) as f:
+            cfg = yaml.safe_load(f)
+        return cfg.get('detection', {})
+    except Exception:
+        return {}
+
+
+def _load_stationary_threshold() -> float:
+    """Read stationary_threshold_seconds from config/config.yaml, default 60s."""
+    return float(_load_detection_config().get('stationary_threshold_seconds', 60.0))
+
+
+def _load_confidence_threshold() -> float:
+    """Read confidence_threshold from config/config.yaml, default 0.5."""
+    return float(_load_detection_config().get('confidence_threshold', 0.5))
 
 class CameraProcessor(threading.Thread):
     """
@@ -28,11 +49,15 @@ class CameraProcessor(threading.Thread):
         self.frame_buffer = frame_buffer
         self.frame_locks = frame_locks
         self.stopped = False
-        
+
+        threshold = _load_stationary_threshold()
+        conf_threshold = _load_confidence_threshold()
+        logger.info(f"[{camera_id}] stationary_threshold={threshold}s, confidence_threshold={conf_threshold}")
+
         # Initialize detection components
-        self.detector = VehicleDetector(model_name="yolov8n", confidence_threshold=0.4)
+        self.detector = VehicleDetector(model_name="yolov8n", confidence_threshold=conf_threshold)
         self.tracker = VehicleTracker(max_disappeared=30)
-        self.accident_detector = AccidentDetector(stationary_threshold=20.0) # Faster for demo
+        self.accident_detector = AccidentDetector(stationary_threshold=threshold)
 
     def run(self):
         logger.info(f"Starting processor for camera {self.camera_id}")
@@ -56,6 +81,9 @@ class CameraProcessor(threading.Thread):
                     cap.release()
                     time.sleep(2)
                     cap = cv2.VideoCapture(self.stream_url)
+                    # Reset tracker and accident state so video loop doesn't carry over stale data
+                    self.tracker = VehicleTracker(max_disappeared=30)
+                    self.accident_detector = AccidentDetector(stationary_threshold=self.accident_detector.stationary_threshold)
                     continue
 
                 # 1. Detection
