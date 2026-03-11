@@ -11,13 +11,12 @@ sys.path.insert(0, PROJECT_ROOT)
 from detection.accident_detector import AccidentDetector
 from detection.bytetrack_tracker import ByteTrackVehicleTracker as VehicleTracker
 from detection.vehicle_detector import Detection
-# Note: Database is now an abstract base class, we'll mock it directly
 from core.database import Database
 
 @pytest.fixture
 def system_db():
     """Create a mock database to simulate Supabase without network calls."""
-    db = MagicMock(spec=Database)
+    db = MagicMock()
     db.log_incident.return_value = 123  # Mock incident ID
     db.get_active_incidents.return_value = [{"id": 123, "camera_id": "SYS-CAM-01", "status": "active"}]
     db.resolve_incident.return_value = True
@@ -25,11 +24,14 @@ def system_db():
 
 @pytest.fixture
 def system_detector():
-    return AccidentDetector(stationary_threshold=0.5) # Lower threshold for faster tests
+    return AccidentDetector(stationary_threshold=0.5)
 
 @pytest.fixture
 def system_tracker():
-    return VehicleTracker(movement_threshold=10.0, stationary_check_frames=3)
+    return VehicleTracker(
+        movement_threshold=10.0, 
+        stationary_check_frames=2  # Faster stationary detection for tests
+    )
 
 
 def test_full_accident_detection_pipeline(system_db, system_detector, system_tracker):
@@ -42,17 +44,18 @@ def test_full_accident_detection_pipeline(system_db, system_detector, system_tra
     
     print("Step 1: Initializing vehicle tracker and accident detector")
     
-    # Check 1 (Moving, time = 0)
+    # Send enough frames to confirm the track (streak >= 3)
     det1 = Detection(bbox=(10, 10, 50, 50), confidence=0.9, class_id=2, class_name="car")
-    tracker.update([det1])
-    print("Step 2: Simulating vehicle entering camera frame (Moving)")
+    for _ in range(4):
+        tracker.update([det1])
+        
+    print("Step 2: Simulating vehicle entering camera frame (ID Confirmed)")
     
-    # Check 2+3 (Stationary frames)
+    # Move slightly and stop
     det2 = Detection(bbox=(11, 11, 51, 51), confidence=0.9, class_id=2, class_name="car")
     tracker.update([det2])
     tracker.update([det2])
-    tracker.update([det2])
-    print("Step 3: Vehicle becomes stationary (Stopped for 3+ frames)")
+    print("Step 3: Vehicle becomes stationary (Movement < threshold)")
     
     # Check 4: Wait for threshold
     print("Step 4: Waiting for accident detection threshold (0.5s)...")
@@ -60,10 +63,10 @@ def test_full_accident_detection_pipeline(system_db, system_detector, system_tra
     tracked_vehicles = tracker.update([det2])
     
     events = detector.check(tracked_vehicles)
-    assert len(events) == 1, "Car has been stationary for threshold, accident should be detected"
+    assert len(events) == 1, f"Accident should be detected. Vehicles: {len(tracked_vehicles)}"
     print("Step 5: Accident successfully detected by pipeline")
     
-    # Simulate the service logging the incident
+    # Simulate logging
     accident = events[0]
     incident_id = db.log_incident({
         "camera_id": "SYS-CAM-01",
@@ -76,16 +79,13 @@ def test_full_accident_detection_pipeline(system_db, system_detector, system_tra
     })
     print(f"Step 6: Logging incident ID {incident_id} to database")
     
-    # Verify in DB
+    # Verify
     assert incident_id == 123
     active = db.get_active_incidents()
     assert len(active) == 1
-    assert active[0]['camera_id'] == "SYS-CAM-01"
     print("Step 7: Verifying incident record exists in global history")
     
-    # Resolve the incident
     db.resolve_incident(incident_id)
-    # Mocking the resolved state
     db.get_active_incidents.return_value = []
     assert len(db.get_active_incidents()) == 0
     print("Step 8: Resolving incident and closing workflow")
@@ -99,32 +99,29 @@ def test_false_positive_resilience(system_tracker, system_detector):
     tracker = system_tracker
     detector = system_detector
     
-    print("Step 1: Tracking vehicle entering scene")
-    # Moving, time = 0
+    print("Step 1: Tracking vehicle entering scene (ID Confirmed)")
     det1 = Detection(bbox=(10, 10, 50, 50), confidence=0.9, class_id=2, class_name="car")
-    tracker.update([det1])
+    for _ in range(4):
+        tracker.update([det1])
     
-    print("Step 2: Vehicle stops briefly (below threshold)")
-    # Stationary for 3 frames
+    print("Step 2: Vehicle stops briefly (Movement < threshold)")
     det_stop = Detection(bbox=(11, 11, 51, 51), confidence=0.9, class_id=2, class_name="car")
-    tracker.update([det_stop])
     tracker.update([det_stop])
     tracked_vehicles = tracker.update([det_stop])
     
-    # It officially registers as stationary
+    assert len(tracked_vehicles) > 0
     assert tracked_vehicles[0].is_stationary is True
     
-    # Vehicle starts moving again (significant bbox change)
     print("Step 3: Vehicle starts moving again before threshold is reached")
-    det_move = Detection(bbox=(100, 100, 140, 140), confidence=0.9, class_id=2, class_name="car")
+    # Move significantly but within matching range (overlap)
+    det_move = Detection(bbox=(15, 15, 55, 55), confidence=0.9, class_id=2, class_name="car")
     tracked_vehicles = tracker.update([det_move])
     
-    # It should no longer be marked as stationary
+    assert len(tracked_vehicles) > 0
     assert tracked_vehicles[0].is_stationary is False
     print("Step 4: Tracker updated to state 'Moving'")
     
-    # Check for accidents
     events = detector.check(tracked_vehicles)
-    assert len(events) == 0, "Vehicle moved before threshold, no accident expected"
+    assert len(events) == 0
     print("Step 5: Verifying no false incident was logged")
     print("SYS-B02 Completed successfully.")

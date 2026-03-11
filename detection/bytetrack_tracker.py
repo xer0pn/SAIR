@@ -167,11 +167,11 @@ class ByteTrackVehicleTracker:
         1. Total displacement over N frames is below threshold
         2. No single frame-to-frame jump exceeds half the threshold
         """
-        if len(vehicle.previous_centroids) < self.stationary_check_frames:
+        if len(vehicle.previous_centroids) < self.stationary_check_frames - 1:
             return False
 
-        # Get recent centroid history
-        recent = vehicle.previous_centroids[-self.stationary_check_frames:]
+        # Get recent centroid history + current centroid
+        recent = vehicle.previous_centroids[-(self.stationary_check_frames - 1):] + [vehicle.centroid]
 
         # Check total displacement from first to last position
         total_movement = self._distance(recent[0], recent[-1])
@@ -179,7 +179,6 @@ class ByteTrackVehicleTracker:
             return False
 
         # Also check max movement between consecutive frames
-        # This catches vehicles that move back and forth (oscillating)
         for i in range(1, len(recent)):
             if self._distance(recent[i], recent[i-1]) > self.movement_threshold / 2:
                 return False
