@@ -6,7 +6,7 @@ Identifies accidents based on stationary vehicle detection.
 from dataclasses import dataclass, field
 from typing import List, Dict, Optional, Set
 from datetime import datetime
-from .vehicle_tracker import TrackedVehicle
+from .bytetrack_tracker import TrackedVehicle
 
 
 @dataclass

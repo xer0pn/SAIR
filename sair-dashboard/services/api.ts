@@ -9,18 +9,27 @@ const API_BASE = '/api';
 
 // ==================== Helper ====================
 
+// Cached token — updated whenever auth state changes
+let _cachedToken: string | null = null;
+supabase.auth.onAuthStateChange((_event, session) => {
+    _cachedToken = session?.access_token ?? null;
+});
+// Also seed it immediately on load
+supabase.auth.getSession().then(({ data: { session } }) => {
+    _cachedToken = session?.access_token ?? null;
+});
+
 async function request(url: string, options: RequestInit = {}) {
-    const { data: { session } } = await supabase.auth.getSession();
+    const token = _cachedToken;
     const headers = {
         ...options.headers,
-        'Authorization': session ? `Bearer ${session.access_token}` : '',
+        ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
         'Content-Type': 'application/json',
     };
 
     const response = await fetch(url, { ...options, headers });
 
     if (response.status === 401) {
-        // Optional: handle session expiry / logout
         console.warn('Unauthorized request - session may have expired');
     }
 
@@ -133,6 +142,16 @@ export async function deleteCamera(id: string): Promise<{ status: string }> {
     return res.json();
 }
 
+export async function setCameraProcessing(id: string, enabled: boolean): Promise<{ status: string }> {
+    const res = await request(`${API_BASE}/cameras/${id}/processing`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled }),
+    });
+    if (!res.ok) throw new Error('Failed to update processing state');
+    return res.json();
+}
+
 export interface StreamValidationResult {
     valid: boolean;
     message: string;
@@ -159,6 +178,33 @@ export async function checkCameraHealth(id: string): Promise<CameraHealthResult>
     const res = await request(`${API_BASE}/cameras/${id}/health`);
     if (!res.ok) throw new Error('Failed to check camera health');
     return res.json();
+}
+
+// Lane configs
+export interface LaneConfig {
+    lane_index: number;
+    name: string;
+    color: string;
+    points: [number, number][];
+}
+
+export async function getCameraLanes(cameraId: string): Promise<LaneConfig[]> {
+    const res = await request(`${API_BASE}/cameras/${cameraId}/lanes`);
+    if (!res.ok) throw new Error('Failed to fetch lane config');
+    return res.json();
+}
+
+export async function saveCameraLanes(cameraId: string, lanes: LaneConfig[]): Promise<{ status: string }> {
+    const res = await request(`${API_BASE}/cameras/${cameraId}/lanes`, {
+        method: 'POST',
+        body: JSON.stringify({ lanes }),
+    });
+    if (!res.ok) throw new Error('Failed to save lane config');
+    return res.json();
+}
+
+export function getCameraSnapshotUrl(cameraId: string): string {
+    return `${API_BASE}/cameras/${cameraId}/snapshot`;
 }
 
 // Incidents

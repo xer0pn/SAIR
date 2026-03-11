@@ -246,7 +246,7 @@ export const Layout: React.FC = () => {
       </aside>
 
       {/* Main Content */}
-      <main className="relative z-10 flex-1 flex flex-col h-screen overflow-hidden">
+      <main className="relative flex-1 flex flex-col h-screen overflow-hidden">
         {/* Header */}
         <header className="h-24 flex items-center justify-between px-8 z-20">
           <div className="flex items-center">

@@ -1,9 +1,9 @@
-from .video_source import VideoSource, WebcamSource, FileSource, ESP32CAMSource
+from .video_source import VideoSource, FileSource, ESP32CAMSource
 from .hardware_output import HardwareOutput, MockOutput, ESP32Output
-from .database import Database, SQLiteDatabase
+from .database import Database, SupabaseDatabase
 
 __all__ = [
-    'VideoSource', 'WebcamSource', 'FileSource', 'ESP32CAMSource',
+    'VideoSource', 'FileSource', 'ESP32CAMSource',
     'HardwareOutput', 'MockOutput', 'ESP32Output',
-    'Database', 'SQLiteDatabase',
+    'Database', 'SupabaseDatabase',
 ]

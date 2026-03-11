@@ -18,6 +18,61 @@ def print_banner():
     print("🚀  SAIR ONE-CLICK LAUNCHER")
     print("=" * 60)
 
+def generate_mediamtx_config():
+    """Generate mediamtx.yml with absolute paths for the current machine."""
+    project_root = os.path.abspath(os.path.dirname(__file__))
+    videos_dir = os.path.join(project_root, "tests", "test_videos")
+
+    # Map: mediamtx stream name -> video filename
+    streams = [
+        ("camera1",        "cars1.mp4",                       "854:480"),
+        ("camera2",        "cars2.mp4",                       "640:360"),
+        ("camera3",        "cars3.mp4",                       "640:360"),
+        ("camera4",        "car4.mp4",                        "640:360"),
+        ("camera6",        "cars6.mp4",                       "640:360"),
+        ("cam_accident",   "Accident.mp4",                    "640:360"),
+        ("cam_acc_normal", "Accident & Normal.mp4",           "640:360"),
+        ("cam_car_accident","Car Accident.mp4",               "640:360"),
+        ("cam_car_normal", "Car Normal.mp4",                  "640:360"),
+        ("cam_car_stop",   "Car Stop.mp4",                    "640:360"),
+        ("cam_car_stop_v2","Car_Stop_v2.mp4",                 "640:360"),
+        ("cam_sudden_stop","Cars_Normal_&_Sudden stop.mp4",   "640:360"),
+        ("cam_normal",     "Normal.mp4",                      "640:360"),
+        ("cam_stop",       "Stop.mp4",                        "640:360"),
+    ]
+
+    lines = [
+        "logLevel: info",
+        "logDestinations: [stdout]",
+        "api: yes",
+        "apiAddress: 127.0.0.1:9997",
+        "rtsp: yes",
+        "rtspAddress: :8554",
+        "paths:",
+    ]
+
+    for stream_name, filename, scale in streams:
+        video_path = os.path.join(videos_dir, filename)
+        if not os.path.exists(video_path):
+            continue  # skip missing videos silently
+        lines.append(f"  {stream_name}:")
+        lines.append(f"    source: publisher")
+        ffmpeg_cmd = (
+            f'ffmpeg -re -stream_loop -1 -i "{video_path}"'
+            f" -vf scale={scale} -c:v libx264 -preset ultrafast"
+            f" -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0"
+            f" -b:v 800k -an -f rtsp rtsp://localhost:8554/{stream_name}"
+        )
+        lines.append(f"    runOnInit: {ffmpeg_cmd}")
+        lines.append(f"    runOnInitRestart: yes")
+        lines.append("")
+
+    config_path = os.path.join(DASHBOARD_DIR, "mediamtx.yml")
+    with open(config_path, "w") as f:
+        f.write("\n".join(lines))
+    print(f"✅ mediamtx.yml generated ({len([s for s in streams if os.path.exists(os.path.join(videos_dir, s[1]))])} streams)")
+
+
 def check_dependencies():
     print("\n[1/4] Checking dependencies...")
     
@@ -64,7 +119,8 @@ def run_process(command, name, cwd=None):
 
 def main():
     print_banner()
-    
+    generate_mediamtx_config()
+
     if not check_dependencies():
         print("\n❌ Environment setup failed. Please check the errors above.")
         input("Press Enter to exit...")

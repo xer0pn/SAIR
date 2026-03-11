@@ -1,30 +1,19 @@
 detection:
   # Model options:
   #   yolov8n       – standard bbox-only (fastest)
-  #   yolov8n-seg   – segmentation masks; enables mask-IoU matching in ByteTrack
-  #                   which dramatically reduces ID swaps in dense congestion.
-  #                   ~20-30% slower than yolov8n but far more reliable.
+  #   yolov8n-seg   – segmentation masks; reduces ID swaps in dense congestion (~20-30% slower)
   model: "yolov8n-seg"
-  # Tracker algorithm: "bytetrack" (motion only) or "botsort" (includes ReID)
-  tracker_type: "botsort.yaml"
-  # Confidence threshold: 0.5 is optimal for traffic scenes
-  # - Catches partially occluded vehicles (common in congested traffic)
-  # - Filters obvious false positives
-  # - Lower than 0.5 = too many false positives, higher = misses occluded cars
+  # Confidence threshold: 0.7 filters false positives while catching partially occluded vehicles
   confidence_threshold: 0.7
-  # Time before a stopped vehicle triggers accident detection
-  stationary_threshold_seconds: 60
+  # Seconds a vehicle must be stationary before triggering accident detection
+  stationary_threshold_seconds: 20
   # Vehicle classes from COCO dataset
   vehicle_classes: [2, 3, 5, 7]  # car, motorcycle, bus, truck
 
 video:
-  source: "file"  # "webcam", "file", "esp32", or "youtube"
-  webcam_device: 0
-  file_path: "tests/test_videos/cars1.mp4"
+  source: "file"  # "file" or "esp32"
+  file_path: "tests/test_videos/Car_Stop_v2.mp4"
   esp32_url: "http://192.168.1.100:81/stream"
-  # YouTube video or live stream URL
-  youtube_url: ""
-  youtube_quality: "best"  # "best", "worst", "720p", "480p", "360p"
   frame_width: 640
   frame_height: 480
 
@@ -34,72 +23,27 @@ hardware:
   esp32_controller_port: 80
 
 database:
-  mode: "supabase"  # "sqlite" for local, "supabase" for cloud
-  sqlite_path: "sair.db"
-  # Supabase settings (required when mode: "supabase")
+  mode: "supabase"
   supabase_url: "${SUPABASE_URL}"
   supabase_key: "${SUPABASE_KEY}"
 
 dashboard:
   host: "0.0.0.0"
   port: 8000
-  # Enable streaming processed frames to dashboard
   stream_to_dashboard: true
   dashboard_url: "http://localhost:3000"
-  camera_id: "CAM-2801"  # Which camera in dashboard to stream to
+  camera_id: "CAM-2801"
 
 lanes:
+  # Lane polygons are configured per-camera via the dashboard UI.
+  # Coordinates are stored in the database (lane_configs table).
   num_lanes: 3
-  # Disable auto-detect for cleaner output (no lane overlays)
-  auto_detect: false
-  calibration_frames: 30
-  detection_mode: "hybrid"
-  boundaries: [0.33, 0.66]
 
-# Tracking parameters - OPTIMIZED for congested traffic
 tracking:
-  # ByteTrack is superior for traffic with occlusions
-  algorithm: "bytetrack"
-
-  # Common parameters
-  movement_threshold: 25   # Pixels - slightly lower for better stationary detection
+  # ByteTrack — robust multi-object tracking with occlusion handling
+  movement_threshold: 25
   stationary_check_frames: 15
-
-  # ByteTrack parameters - OPTIMIZED for traffic
-  # Lower activation threshold catches occluded/partial vehicles
   track_activation_threshold: 0.2
-  # Buffer of 30 frames handles brief occlusions/misses.
-  # Exiting vehicles are removed immediately by boundary detection.
   lost_track_buffer: 5
-  # IoU threshold for matching - slightly lower for overlapping vehicles
   minimum_matching_threshold: 0.7
   frame_rate: 30
-
-  # Centroid tracker parameters (backup)
-  max_disappeared: 50
-  max_distance: 200
-  iou_threshold: 0.05
-
-
-# Zone-based occupancy detector — runs in parallel with the tracker-based
-# accident detector and is immune to ID swaps during congestion.
-zones:
-  # How many vertical zones to divide each lane into.
-  # More zones → finer spatial resolution but smaller zones per vehicle.
-  zones_per_lane: 4
-
-  # How many zones in the same lane must be simultaneously occupied before
-  # the system treats it as a traffic jam rather than a single incident.
-  jam_threshold: 3
-
-  # Seconds to wait after surrounding zones clear before flagging a zone
-  # that remained occupied (jam-resolution detection).
-  jam_resolution_grace: 30.0
-
-  # Seconds a zone can be undetected (YOLO miss) without resetting its timer.
-  occupancy_gap_tolerance: 3.0
-
-  # Whether to draw the zone grid on the annotated video output.
-  show_zones: false
-
-

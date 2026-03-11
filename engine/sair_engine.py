@@ -15,11 +15,8 @@ from core.video_source import VideoSource
 from core.hardware_output import HardwareOutput
 from core.database import Database
 from detection.vehicle_detector import VehicleDetector
-from detection.vehicle_tracker import VehicleTracker
 from detection.bytetrack_tracker import ByteTrackVehicleTracker, create_tracker
-from detection.lane_detector import LaneDetector, PerspectiveLaneDetector, LaneCalibrator
 from detection.accident_detector import AccidentDetector, AccidentEvent
-from detection.zone_occupancy import ZoneOccupancyDetector
 
 
 class SAIREngine:
@@ -54,72 +51,20 @@ class SAIREngine:
 
         # Get tracking parameters from config (with sensible defaults)
         tracking_config = config.get('tracking', {})
-
-        # Select tracker algorithm: "bytetrack" (better for congestion) or "centroid" (original)
-        tracking_algorithm = tracking_config.get('algorithm', 'bytetrack')
-        self.tracker = create_tracker(tracking_algorithm, tracking_config)
-        print(f"[SAIR] Using {tracking_algorithm} tracker")
+        self.tracker = create_tracker(tracking_config)
+        print("[SAIR] Using ByteTrack tracker")
 
         lanes_config = config.get('lanes', {})
         video_config = config.get('video', {})
 
-        # Lane detection mode
-        self.use_auto_lanes = lanes_config.get('auto_detect', False)
         self.calibration_mode = False
-        self.lane_calibrator = None
-
-        if self.use_auto_lanes:
-            # Use calibration at startup - analyze first N frames then use static lanes
-            calibration_frames = lanes_config.get('calibration_frames', 30)
-            # Detection mode for lane calibration:
-            # - "hybrid": Best for most cases, combines all strategies
-            # - "edges": Best for overhead cameras with visible barriers/walls
-            # - "vehicles": Best for busy roads where vehicles cluster in lanes
-            # - "markings": Traditional lane marking detection
-            detection_mode = lanes_config.get('detection_mode', 'hybrid')
-            self.lane_calibrator = LaneCalibrator(
-                num_lanes=lanes_config.get('num_lanes', 3),
-                calibration_frames=calibration_frames,
-                frame_width=video_config.get('frame_width', 640),
-                frame_height=video_config.get('frame_height', 480),
-                detection_mode=detection_mode
-            )
-            self.calibration_mode = True
-            # Start with fallback boundaries, will be updated after calibration
-            self.lane_detector = LaneDetector(
-                num_lanes=lanes_config.get('num_lanes', 3),
-                boundaries=lanes_config.get('boundaries'),
-                frame_width=video_config.get('frame_width', 640)
-            )
-        else:
-            # Use static lane boundaries from config
-            self.lane_detector = LaneDetector(
-                num_lanes=lanes_config.get('num_lanes', 3),
-                boundaries=lanes_config.get('boundaries'),
-                frame_width=video_config.get('frame_width', 640)
-            )
 
         self.accident_detector = AccidentDetector(
             stationary_threshold=detection_config.get('stationary_threshold_seconds', 60),
             min_confidence=detection_config.get('confidence_threshold', 0.5)
         )
 
-        # Zone-based occupancy detector — runs in parallel with the tracker-based
-        # accident detector.  It is immune to ID swaps because it only cares about
-        # *where* centroids are, not *which* vehicle they belong to.
-        zone_config = config.get('zones', {})
-        self.zone_detector = ZoneOccupancyDetector(
-            num_lanes=lanes_config.get('num_lanes', 3),
-            lane_boundaries=lanes_config.get('boundaries', [0.33, 0.66]),
-            frame_width=video_config.get('frame_width', 640),
-            frame_height=video_config.get('frame_height', 480),
-            zones_per_lane=zone_config.get('zones_per_lane', 4),
-            stationary_threshold=detection_config.get('stationary_threshold_seconds', 60),
-            jam_threshold=zone_config.get('jam_threshold', 3),
-            jam_resolution_grace=zone_config.get('jam_resolution_grace', 30.0),
-            occupancy_gap_tolerance=zone_config.get('occupancy_gap_tolerance', 3.0),
-        )
-        self.show_zones = zone_config.get('show_zones', True)
+        self.num_lanes = lanes_config.get('num_lanes', 3)
 
         # State
         self.running = False
@@ -156,75 +101,17 @@ class SAIREngine:
         detections = self.detector.detect(frame)
 
         # Handle lane calibration at startup
-        if self.calibration_mode and self.lane_calibrator:
-            # Extract vehicle bounding boxes for vehicle-based lane inference
-            vehicle_boxes = [d.bbox for d in detections] if detections else None
-            calibration_done = self.lane_calibrator.analyze_frame(frame, vehicle_boxes)
-            if calibration_done:
-                # Calibration complete - update lane detector with calibrated boundaries
-                calibrated_boundaries = self.lane_calibrator.get_boundaries()
-                self.lane_detector.boundaries = calibrated_boundaries
-                self.lane_detector.frame_width = frame.shape[1]
-                # Keep zone detector in sync with new lane boundaries
-                self.zone_detector.update_boundaries(
-                    calibrated_boundaries,
-                    frame.shape[1],
-                    frame.shape[0],
-                )
-                self.calibration_mode = False
-                print(f"[SAIR] Lane calibration complete: {calibrated_boundaries}")
-
         # Track vehicles
         tracked = self.tracker.update(detections)
 
-        # Assign lanes
-        tracked = self.lane_detector.assign_lanes(tracked)
+        # Accident detection
+        accidents = self.accident_detector.check(tracked)
 
-        # Tracker-based accident detection (may miss events in dense congestion)
-        tracker_accidents = self.accident_detector.check(tracked)
-
-        # Zone-based accident detection (parallel, ID-swap immune)
-        # Update lane boundaries post-calibration so zones stay aligned
-        if not self.calibration_mode:
-            zone_accidents = self.zone_detector.update(tracked)
-        else:
-            zone_accidents = []
-
-        # Merge: deduplicate by lane so a single incident doesn't fire twice.
-        # Tracker events take priority (they carry a real vehicle ID).
-        # Zone events are included only when no tracker event covers that lane.
-        tracker_lanes = {a.lane for a in tracker_accidents}
-        unique_zone_accidents = [
-            a for a in zone_accidents if a.lane not in tracker_lanes
-        ]
-        accidents = tracker_accidents + unique_zone_accidents
-
-        # Get lane status
-        lane_status = self.lane_detector.get_lane_status(
-            tracked,
-            stationary_threshold=self.accident_detector.stationary_threshold
-        )
+        # Lane status
+        lane_status = {i: 'normal' for i in range(1, self.num_lanes + 1)}
 
         # Build status dictionary
-        all_accident_dicts = (
-            self.accident_detector.to_dict_list()
-            + [
-                {
-                    'id': a.id,
-                    'vehicle_id': a.vehicle_id,
-                    'lane': a.lane,
-                    'confidence': a.confidence,
-                    'duration_seconds': a.duration_seconds,
-                    'severity': a.severity,
-                    'timestamp': a.timestamp,
-                    'vehicle_class': a.vehicle_class,
-                    'bbox': a.bbox,
-                    'centroid': a.centroid,
-                }
-                for a in self.zone_detector.active_accidents.values()
-                if a.lane not in tracker_lanes
-            ]
-        )
+        all_accident_dicts = self.accident_detector.to_dict_list()
         status = {
             'timestamp': datetime.now().isoformat(),
             'frame_count': self.frame_count,
@@ -264,13 +151,6 @@ class SAIREngine:
     ) -> np.ndarray:
         """Draw annotations on frame."""
         annotated = frame.copy()
-
-        # Draw zone occupancy overlay (behind everything else)
-        if self.show_zones and not self.calibration_mode:
-            annotated = self.zone_detector.draw_zones(annotated)
-
-        # Draw lane boundaries and status
-        annotated = self.lane_detector.draw_lanes(annotated, lane_status)
 
         # Draw tracked vehicles
         for vehicle in tracked:
@@ -332,17 +212,6 @@ class SAIREngine:
             cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1
         )
 
-        # Draw calibration status if still calibrating
-        if self.calibration_mode and self.lane_calibrator:
-            progress = self.lane_calibrator.frames_analyzed / self.lane_calibrator.calibration_frames
-            cv2.rectangle(annotated, (10, frame.shape[0] - 40), (210, frame.shape[0] - 10), (0, 0, 0), -1)
-            cv2.rectangle(annotated, (10, frame.shape[0] - 40), (int(10 + 200 * progress), frame.shape[0] - 10), (0, 255, 255), -1)
-            cv2.putText(
-                annotated,
-                f"Calibrating lanes... {int(progress * 100)}%",
-                (15, frame.shape[0] - 20),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 0), 1
-            )
 
         return annotated
 
@@ -432,7 +301,7 @@ class SAIREngine:
         print("[SAIR] Starting detection engine...")
         print(f"  Video source: {type(self.source).__name__}")
         print(f"  Stationary threshold: {self.accident_detector.stationary_threshold}s")
-        print(f"  Lanes: {self.lane_detector.num_lanes}")
+        print(f"  Lanes: {self.num_lanes}")
 
         if display:
             cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
@@ -469,10 +338,9 @@ class SAIREngine:
                         print("[SAIR] Quit requested")
                         break
                     elif key == ord('r'):
-                        print("[SAIR] Resetting tracker and zone detector")
+                        print("[SAIR] Resetting tracker")
                         self.tracker.clear()
                         self.accident_detector.clear()
-                        self.zone_detector.clear()
 
         except KeyboardInterrupt:
             print("\n[SAIR] Interrupted")

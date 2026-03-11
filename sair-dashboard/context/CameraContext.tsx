@@ -6,6 +6,7 @@ import { socketService, WebSocketMessage } from '../services/socket';
 
 interface CameraContextType {
   cameras: Camera[];
+  setCameras: React.Dispatch<React.SetStateAction<Camera[]>>;
   isLoading: boolean;
   isConnected: boolean;
   addCamera: (camera: Camera) => Promise<boolean>;
@@ -37,6 +38,7 @@ function apiToCamera(apiCam: ApiCamera): Camera {
     feedUrl: apiCam.stream_url?.startsWith('rtsp://')
       ? `/api/cameras/${apiCam.id}/stream`
       : (apiCam.stream_url || `/api/cameras/${apiCam.id}/stream`),
+    processing_enabled: (apiCam as any).processing_enabled ?? false,
   };
 }
 
@@ -113,8 +115,15 @@ export const CameraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const apiCam = message.data as ApiCamera;
       setCameras(prev => [...prev, apiToCamera(apiCam)]);
     } else if (message.type === 'camera_updated') {
-      const data = message.data as ApiCamera & { id: string };
-      setCameras(prev => prev.map(c => c.id === data.id ? { ...c, ...apiToCamera(data) } : c));
+      const data = message.data as any;
+      setCameras(prev => prev.map(c => {
+        if (c.id !== data.id) return c;
+        const updated = { ...c };
+        if (data.processing_enabled !== undefined) updated.processing_enabled = data.processing_enabled;
+        if (data.status) updated.status = data.status as any;
+        if (data.name) updated.name = data.name;
+        return updated;
+      }));
     } else if (message.type === 'camera_deleted') {
       const { id } = message.data as { id: string };
       setCameras(prev => prev.filter(c => c.id !== id));
@@ -141,6 +150,7 @@ export const CameraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   return (
     <CameraContext.Provider value={{
       cameras,
+      setCameras,
       isLoading,
       isConnected,
       addCamera,

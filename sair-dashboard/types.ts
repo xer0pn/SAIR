@@ -30,7 +30,8 @@ export interface Camera {
   location: string;
   status: CameraStatus;
   coordinates: Coordinates;
-  feedUrl: string; // Placeholder URL
+  feedUrl: string;
+  processing_enabled?: boolean;
 }
 
 export interface Incident {

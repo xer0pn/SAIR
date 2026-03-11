@@ -10,12 +10,6 @@ import numpy as np
 import urllib.request
 import time
 
-try:
-    import yt_dlp
-    YT_DLP_AVAILABLE = True
-except ImportError:
-    YT_DLP_AVAILABLE = False
-
 
 class VideoSource(ABC):
     """Abstract base class for video sources."""
@@ -42,29 +36,6 @@ class VideoSource(ABC):
     def get_fps(self) -> float:
         """Get the FPS of the video source. Override in subclasses."""
         return 30.0
-
-
-class WebcamSource(VideoSource):
-    """Video source from local webcam."""
-
-    def __init__(self, device: int = 0, width: int = 640, height: int = 480):
-        self.device = device
-        self.cap = cv2.VideoCapture(device)
-        self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-
-    def read_frame(self) -> Tuple[bool, Optional[np.ndarray]]:
-        return self.cap.read()
-
-    def release(self) -> None:
-        self.cap.release()
-
-    def is_opened(self) -> bool:
-        return self.cap.isOpened()
-
-    def get_fps(self) -> float:
-        fps = self.cap.get(cv2.CAP_PROP_FPS)
-        return fps if fps > 0 else 30.0
 
 
 class FileSource(VideoSource):
@@ -171,127 +142,6 @@ class ESP32CAMSource(VideoSource):
         return 10.0  # ESP32-CAM typically runs at 10-15 FPS
 
 
-class YouTubeSource(VideoSource):
-    """Video source from YouTube videos or live streams.
-
-    Uses yt-dlp to extract the direct stream URL from YouTube,
-    then opens it with OpenCV for frame-by-frame processing.
-
-    Supports:
-        - Regular YouTube videos (youtube.com/watch?v=...)
-        - YouTube live streams
-        - YouTube Shorts
-    """
-
-    def __init__(self, url: str, quality: str = "best"):
-        """Initialize YouTube video source.
-
-        Args:
-            url: YouTube video or live stream URL
-            quality: Video quality preference:
-                - "best": Highest available quality
-                - "worst": Lowest quality (faster streaming)
-                - "720p", "480p", "360p": Specific resolution
-        """
-        if not YT_DLP_AVAILABLE:
-            raise ImportError(
-                "yt-dlp is required for YouTube support. "
-                "Install it with: pip install yt-dlp"
-            )
-
-        self.url = url
-        self.quality = quality
-        self.cap = None
-        self._fps = 30.0
-        self._is_live = False
-        self._stream_url = None
-        self._connect()
-
-    def _get_format_selector(self) -> str:
-        """Get yt-dlp format selector based on quality preference."""
-        if self.quality == "best":
-            return "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
-        elif self.quality == "worst":
-            return "worstvideo[ext=mp4]+worstaudio[ext=m4a]/worst[ext=mp4]/worst"
-        elif self.quality in ["720p", "720"]:
-            return "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best"
-        elif self.quality in ["480p", "480"]:
-            return "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/best[height<=480][ext=mp4]/best"
-        elif self.quality in ["360p", "360"]:
-            return "bestvideo[height<=360][ext=mp4]+bestaudio[ext=m4a]/best[height<=360][ext=mp4]/best"
-        else:
-            return "best"
-
-    def _connect(self) -> None:
-        """Extract stream URL and open with OpenCV."""
-        try:
-            ydl_opts = {
-                'format': self._get_format_selector(),
-                'quiet': True,
-                'no_warnings': True,
-                'extract_flat': False,
-            }
-
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(self.url, download=False)
-
-                # Check if it's a live stream
-                self._is_live = info.get('is_live', False)
-
-                # Get the direct stream URL
-                if 'url' in info:
-                    self._stream_url = info['url']
-                elif 'formats' in info:
-                    # Find the best format with a direct URL
-                    for fmt in reversed(info['formats']):
-                        if fmt.get('url') and fmt.get('vcodec') != 'none':
-                            self._stream_url = fmt['url']
-                            break
-
-                # Get FPS from video info
-                if info.get('fps'):
-                    self._fps = float(info['fps'])
-                elif self._is_live:
-                    self._fps = 30.0  # Default for live streams
-
-            if not self._stream_url:
-                print(f"[YouTube] Could not extract stream URL from: {self.url}")
-                return
-
-            # Open the stream with OpenCV
-            self.cap = cv2.VideoCapture(self._stream_url)
-
-            if self.cap.isOpened():
-                print(f"[YouTube] Connected to: {info.get('title', 'Unknown')}")
-                if self._is_live:
-                    print("[YouTube] Live stream detected")
-            else:
-                print(f"[YouTube] Failed to open stream")
-
-        except Exception as e:
-            print(f"[YouTube] Connection error: {e}")
-            self.cap = None
-
-    def read_frame(self) -> Tuple[bool, Optional[np.ndarray]]:
-        if self.cap is None or not self.cap.isOpened():
-            return False, None
-        return self.cap.read()
-
-    def release(self) -> None:
-        if self.cap:
-            self.cap.release()
-
-    def is_opened(self) -> bool:
-        return self.cap is not None and self.cap.isOpened()
-
-    def get_fps(self) -> float:
-        return self._fps
-
-    def is_live_stream(self) -> bool:
-        """Check if this is a live stream."""
-        return self._is_live
-
-
 def create_video_source(config: dict) -> VideoSource:
     """Factory function to create appropriate video source based on config.
 
@@ -308,15 +158,9 @@ def create_video_source(config: dict) -> VideoSource:
     Returns:
         VideoSource instance
     """
-    source_type = config.get('source', 'webcam')
+    source_type = config.get('source', 'file')
 
-    if source_type == 'webcam':
-        return WebcamSource(
-            device=config.get('webcam_device', 0),
-            width=config.get('frame_width', 640),
-            height=config.get('frame_height', 480)
-        )
-    elif source_type == 'file':
+    if source_type == 'file':
         return FileSource(
             file_path=config.get('file_path', ''),
             loop=config.get('loop', True)
@@ -325,11 +169,6 @@ def create_video_source(config: dict) -> VideoSource:
         return ESP32CAMSource(
             stream_url=config.get('esp32_url', ''),
             timeout=config.get('timeout', 5.0)
-        )
-    elif source_type == 'youtube':
-        return YouTubeSource(
-            url=config.get('youtube_url', ''),
-            quality=config.get('youtube_quality', 'best')
         )
     else:
         raise ValueError(f"Unknown video source type: {source_type}")

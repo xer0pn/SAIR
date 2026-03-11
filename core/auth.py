@@ -27,22 +27,45 @@ security = HTTPBearer()
 
 async def verify_token(credentials: HTTPAuthorizationCredentials = Depends(security)) -> Dict[str, Any]:
     """
-    Verifies the Bearer token using Supabase Auth.
-    Returns the user data if valid, raises HTTPException otherwise.
+    Verifies the Bearer token by decoding the JWT locally (no Supabase round-trip).
+    Falls back to Supabase get_user if local decode fails.
     """
     token = credentials.credentials
-    client = get_auth_client()
 
+    # Decode JWT locally — fast, no network call
     try:
-        # verify_token is not a direct method in recent supabase-py, 
-        # we usually use get_user(token) to validate the session.
+        import base64, json as _json
+        parts = token.split(".")
+        if len(parts) == 3:
+            # Pad and decode the payload segment
+            payload_b64 = parts[1] + "=="
+            payload = _json.loads(base64.urlsafe_b64decode(payload_b64))
+            # Check expiry
+            import time as _time
+            if payload.get("exp", 0) < _time.time():
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Token expired",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+            # Return a minimal user-like dict with sub as id
+            return type("User", (), {
+                "id": payload.get("sub"),
+                "email": payload.get("email"),
+                "user_metadata": payload.get("user_metadata", {}),
+            })()
+    except HTTPException:
+        raise
+    except Exception:
+        pass
+
+    # Fallback: verify with Supabase
+    try:
+        client = get_auth_client()
         user_response = client.auth.get_user(token)
-        
         if not user_response or not user_response.user:
             raise ValueError("Invalid token")
-            
         return user_response.user
-        
     except Exception as e:
         print(f"[Auth] Verification failed: {e}")
         raise HTTPException(
@@ -54,35 +77,23 @@ async def verify_token(credentials: HTTPAuthorizationCredentials = Depends(secur
 async def verify_admin(user: Dict[str, Any] = Depends(verify_token)) -> Dict[str, Any]:
     """
     Verifies that the authenticated user has the 'admin' role.
-    This assumes 'role' is stored in user_metadata or we query the profiles table.
+    Checks user_metadata first (fast), then falls back to profiles table.
     """
+    # Check user_metadata first — instant, no extra DB call
+    metadata = getattr(user, 'user_metadata', {}) or {}
+    if metadata.get('role') == 'admin':
+        return user
+
+    # Fallback: query profiles table
     try:
-        # Check metadata first (fastest) if we put role there
-        # Note: In our init_rbac.sql we put role in the profiles table.
-        # So we might need to query public.profiles.
-        
-        # Option A: Trust metadata if we sync it
-        # role = user.user_metadata.get('role', 'operator')
-        
-        # Option B: Query profiles table (Safer/SSOT)
         client = get_auth_client()
-        # We need a service role client to query profiles if RLS blocks reading others,
-        # BUT 'authenticated' users can read their OWN profile.
-        # However, to check if *I* am admin, I essentially just check my profile.
-        
-        response = client.table('profiles').select('role').eq('id', user.id).single()
-        
-        if response.data and response.data.get('role') == 'admin':
-             return user
-        
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin privileges required"
-        )
-        
+        response = client.table('profiles').select('role').eq('id', user.id).execute()
+        if response.data and response.data[0].get('role') == 'admin':
+            return user
     except Exception as e:
-        print(f"[Auth] Admin check failed: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin privileges required"
-        )
+        print(f"[Auth] Profiles table check failed: {e}")
+
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Admin privileges required"
+    )

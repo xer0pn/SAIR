@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, File, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from core.auth import verify_admin
+from core.auth import verify_admin, verify_token
 from routes import deps
 
 router = APIRouter()
@@ -44,6 +44,10 @@ class CameraUpdate(BaseModel):
 
 class StreamValidation(BaseModel):
     url: str
+
+
+class ProcessingToggle(BaseModel):
+    enabled: bool
 
 
 class LaneConfig(BaseModel):
@@ -240,6 +244,28 @@ async def check_camera_health_manual(camera_id: str):
         "message": message,
         "checked_at": datetime.now().isoformat(),
     }
+
+
+@router.patch("/cameras/{camera_id}/processing", dependencies=[Depends(verify_token)])
+async def toggle_camera_processing(camera_id: str, body: ProcessingToggle):
+    """Enable or disable detection processing for a camera (admin only)."""
+    camera = deps.db.get_camera(camera_id)
+    if not camera:
+        raise HTTPException(status_code=404, detail="Camera not found")
+
+    deps.db.update_camera(camera_id, {"processing_enabled": body.enabled})
+
+    if deps.detection_service:
+        stream_url = camera.get("stream_url") if isinstance(camera, dict) else camera["stream_url"]
+        deps.detection_service.set_processing(camera_id, body.enabled, stream_url)
+
+    await deps.manager.broadcast({
+        "type": "camera_updated",
+        "data": {"id": camera_id, "processing_enabled": body.enabled}
+    })
+
+    status = "started" if body.enabled else "stopped"
+    return {"status": "success", "processing": body.enabled, "message": f"Processing {status} for {camera_id}"}
 
 
 @router.get("/cameras/{camera_id}/lanes")

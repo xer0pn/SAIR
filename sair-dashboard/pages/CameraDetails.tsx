@@ -1,22 +1,46 @@
 
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Activity, Calendar } from 'lucide-react';
+import { ArrowLeft, Activity, Layers, Cpu, CpuIcon } from 'lucide-react';
 import { AreaChart, Area, Tooltip, ResponsiveContainer, XAxis } from 'recharts';
 import { CameraStatus } from '../types';
 import { useCameras } from '../context/CameraContext';
 import { useIncidents } from '../context/IncidentContext';
-import { getHourlyTraffic, TrafficData } from '../services/api';
+import { getHourlyTraffic, TrafficData, getCameraSnapshotUrl, setCameraProcessing } from '../services/api';
+import { LaneCalibrationModal } from '../components/LaneCalibrationModal';
+import { useAuth } from '../context/AuthContext';
+import { toast } from 'react-toastify';
 
 export const CameraDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { cameras } = useCameras();
+  const { cameras, setCameras, updateCamera } = useCameras();
   const { getIncidentsByCamera } = useIncidents();
+  const { user } = useAuth();
 
   const camera = cameras.find(c => c.id === id);
   const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'HISTORY'>('OVERVIEW');
   const [trafficData, setTrafficData] = useState<TrafficData[]>([]);
+  const [showLaneModal, setShowLaneModal] = useState(false);
+  const [processingLoading, setProcessingLoading] = useState(false);
+
+  const isAdmin = (user as any)?.role === 'admin' || (user as any)?.user_metadata?.role === 'admin';
+
+  const handleToggleProcessing = async () => {
+    if (!camera) return;
+    const newState = !camera.processing_enabled;
+    setProcessingLoading(true);
+    try {
+      await setCameraProcessing(camera.id, newState);
+      // Update local state directly so button flips immediately
+      setCameras(prev => prev.map(c => c.id === camera.id ? { ...c, processing_enabled: newState } : c));
+      toast.success(`Processing ${newState ? 'started' : 'stopped'} for ${camera.name}`);
+    } catch {
+      toast.error('Failed to update processing state');
+    } finally {
+      setProcessingLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (camera) {
@@ -44,6 +68,7 @@ export const CameraDetails: React.FC = () => {
   ];
 
   return (
+    <>
     <div className="space-y-6 animate-in fade-in duration-500">
       {/* Header / Nav */}
       <div className="flex items-center space-x-4">
@@ -144,7 +169,7 @@ export const CameraDetails: React.FC = () => {
         </div>
 
         {/* Sidebar Info / History */}
-        <div className="glass-panel rounded-3xl p-6 flex flex-col h-full">
+        <div className="glass-panel rounded-3xl p-6 flex flex-col" style={{ minHeight: '500px' }}>
           <div className="flex space-x-2 mb-6 p-1 bg-white/5 rounded-xl border border-white/5">
             <button
               onClick={() => setActiveTab('OVERVIEW')}
@@ -195,6 +220,38 @@ export const CameraDetails: React.FC = () => {
                     </div>
                   </div>
                 </div>
+
+                <div className="space-y-4">
+                  <h4 className="text-xs font-bold text-slate-500 uppercase">Lane Configuration</h4>
+                  <button
+                    onClick={() => setShowLaneModal(true)}
+                    className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-yellow-400/10 hover:bg-yellow-400/20 border border-yellow-400/30 hover:border-yellow-400/60 text-yellow-400 font-bold text-sm rounded-xl transition-all"
+                  >
+                    <Layers className="w-4 h-4" />
+                    Configure Lanes
+                  </button>
+                </div>
+
+                {isAdmin && (
+                  <div className="space-y-4">
+                    <h4 className="text-xs font-bold text-slate-500 uppercase">Detection Processing</h4>
+                    <button
+                      onClick={handleToggleProcessing}
+                      disabled={processingLoading}
+                      className={`w-full flex items-center justify-center gap-2 px-4 py-3 font-bold text-sm rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed border ${
+                        camera.processing_enabled
+                          ? 'bg-red-500/10 hover:bg-red-500/20 border-red-500/30 hover:border-red-500/60 text-red-400'
+                          : 'bg-green-500/10 hover:bg-green-500/20 border-green-500/30 hover:border-green-500/60 text-green-400'
+                      }`}
+                    >
+                      <Cpu className="w-4 h-4" />
+                      {processingLoading ? 'Updating...' : camera.processing_enabled ? 'Stop Processing' : 'Start Processing'}
+                    </button>
+                    <p className="text-[10px] text-slate-500 text-center">
+                      {camera.processing_enabled ? 'AI detection is running for this camera' : 'AI detection is off for this camera'}
+                    </p>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="space-y-4">
@@ -222,5 +279,13 @@ export const CameraDetails: React.FC = () => {
         </div>
       </div>
     </div>
+    {showLaneModal && (
+      <LaneCalibrationModal
+        cameraId={camera.id}
+        snapshotUrl={getCameraSnapshotUrl(camera.id)}
+        onClose={() => setShowLaneModal(false)}
+      />
+    )}
+    </>
   );
 };

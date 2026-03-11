@@ -9,7 +9,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(_
 sys.path.insert(0, PROJECT_ROOT)
 
 from detection.accident_detector import AccidentDetector
-from detection.vehicle_tracker import VehicleTracker, TrackedVehicle
+from detection.bytetrack_tracker import ByteTrackVehicleTracker as VehicleTracker, TrackedVehicle
 from detection.vehicle_detector import Detection
 from core.database import SQLiteDatabase
 from engine.service import CameraProcessor

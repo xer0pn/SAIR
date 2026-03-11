@@ -33,7 +33,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PROJECT_ROOT)
 
 # Import database abstraction
-from core.database import create_database, Database, SQLiteDatabase
+from core.database import create_database, Database
 from core.hardware_output import create_hardware_output, HardwareOutput
 from core.auth import verify_token, verify_admin
 
@@ -114,97 +114,6 @@ frame_buffer: Dict[str, bytes] = {}       # camera_id -> latest JPEG frame
 frame_locks: Dict[str, threading.Lock] = {}  # camera_id -> lock
 hw_output: HardwareOutput = None
 detection_service: DetectionService = None
-
-
-# ==================== SQLite Helpers ====================
-
-
-def get_sqlite_db():
-    """Get SQLite connection for complex queries not in abstraction."""
-    path = db_config.get("sqlite_path", DATABASE_PATH)
-    conn = sqlite3.connect(path)
-    conn.row_factory = sqlite3.Row
-    return conn
-
-
-def row_to_dict(row: Union[sqlite3.Row, Dict]) -> Dict[str, Any]:
-    """Convert sqlite Row or dict to dictionary."""
-    if row is None:
-        return None
-    if isinstance(row, dict):
-        return row
-    return dict(row)
-
-
-def init_sqlite_db():
-    """Initialize SQLite database tables if they don't exist (for SQLite mode only)."""
-    conn = get_sqlite_db()
-    cursor = conn.cursor()
-
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS cameras (
-            id TEXT PRIMARY KEY,
-            name TEXT NOT NULL,
-            location TEXT NOT NULL,
-            status TEXT DEFAULT 'offline',
-            latitude REAL NOT NULL,
-            longitude REAL NOT NULL,
-            stream_url TEXT,
-            created_at TEXT DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
-
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS incidents (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            camera_id TEXT NOT NULL,
-            incident_type TEXT NOT NULL,
-            severity TEXT NOT NULL,
-            lane INTEGER NOT NULL,
-            confidence REAL NOT NULL,
-            duration_seconds INTEGER DEFAULT 0,
-            status TEXT DEFAULT 'active',
-            timestamp TEXT NOT NULL,
-            resolved_at TEXT,
-            metadata TEXT,
-            created_at TEXT DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
-
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS settings (
-            key TEXT PRIMARY KEY,
-            value TEXT NOT NULL,
-            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
-
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS traffic_stats (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            timestamp TEXT NOT NULL,
-            camera_id TEXT,
-            vehicle_count INTEGER DEFAULT 0,
-            avg_speed REAL,
-            created_at TEXT DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
-
-    cursor.execute(
-        "CREATE INDEX IF NOT EXISTS idx_incidents_status ON incidents(status)"
-    )
-    cursor.execute(
-        "CREATE INDEX IF NOT EXISTS idx_incidents_timestamp ON incidents(timestamp DESC)"
-    )
-    cursor.execute(
-        "CREATE INDEX IF NOT EXISTS idx_traffic_stats_timestamp ON traffic_stats(timestamp DESC)"
-    )
-
-    conn.commit()
-    conn.close()
-    print(
-        f"[Server] SQLite database initialized: {db_config.get('sqlite_path', DATABASE_PATH)}"
-    )
 
 
 # ==================== WebSocket Manager ====================
@@ -459,12 +368,8 @@ async def lifespan(app: FastAPI):
         f"[Server] Hardware output initialized (mode: {hw_config.get('output_mode')})"
     )
 
-    if db_mode == "sqlite":
-        init_sqlite_db()
-        db = SQLiteDatabase(db_path=db_config.get("sqlite_path", DATABASE_PATH))
-    else:
-        db = create_database(db_config)
-        print("[Server] Connected to Supabase database")
+    db = create_database(db_config)
+    print("[Server] Connected to Supabase database")
 
     # Populate shared state for route modules
     route_deps.db = db
@@ -692,12 +597,19 @@ async def get_camera_snapshot(camera_id: str):
     if not camera:
         raise HTTPException(status_code=404, detail="Camera not found")
 
+    # Fast Path: return immediately from the DetectionEngine buffer if it exists
+    if camera_id in frame_buffer:
+        with frame_locks.get(camera_id, threading.Lock()):
+            if camera_id in frame_buffer:  # double check under lock
+                return StreamingResponse(iter([frame_buffer[camera_id]]), media_type="image/jpeg")
+
     stream_url = (
         camera.get("stream_url") if isinstance(camera, dict) else camera["stream_url"]
     )
     if not stream_url:
         raise HTTPException(status_code=400, detail="Camera has no stream URL")
 
+    # Slow Path: Fallback to querying the actual stream directly
     cap = cv2.VideoCapture(stream_url)
     ret, frame = cap.read()
     cap.release()

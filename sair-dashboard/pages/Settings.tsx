@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Bell, Eye, Shield, Save, Volume2, Cpu, VolumeX, BellOff, CheckCircle, XCircle, Video } from 'lucide-react';
+import { Bell, Shield, Save, Volume2, Cpu, VolumeX, BellOff, CheckCircle, XCircle } from 'lucide-react';
 import { toast } from 'react-toastify';
 import {
   getSettings,
@@ -9,7 +9,7 @@ import {
   testSound,
   testNotification
 } from '../utils/notifications';
-import { getUsers, updateUserRole, UserProfile, createCamera } from '../services/api';
+import { getUsers, updateUserRole, UserProfile } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 
 export const Settings: React.FC = () => {
@@ -26,14 +26,6 @@ export const Settings: React.FC = () => {
   const { user } = useAuth();
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(false);
-
-  // New Camera Form State
-  const [newCameraName, setNewCameraName] = useState('');
-  const [newCameraLocation, setNewCameraLocation] = useState('');
-  const [newCameraLat, setNewCameraLat] = useState('24.7136'); // Default Riyadh
-  const [newCameraLng, setNewCameraLng] = useState('46.6753');
-  const [newCameraStreamUrl, setNewCameraStreamUrl] = useState('');
-  const [isAddingCamera, setIsAddingCamera] = useState(false);
 
   useEffect(() => {
     const loadedSettings = getSettings();
@@ -66,37 +58,6 @@ export const Settings: React.FC = () => {
     } catch (error) {
       console.error("Failed to update user role:", error);
       toast.error("Failed to update user role");
-    }
-  };
-
-  const handleAddCamera = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newCameraName || !newCameraLocation || !newCameraStreamUrl) {
-      toast.error("Please fill all required camera fields");
-      return;
-    }
-
-    try {
-      setIsAddingCamera(true);
-      await createCamera({
-        name: newCameraName,
-        location: newCameraLocation,
-        latitude: parseFloat(newCameraLat),
-        longitude: parseFloat(newCameraLng),
-        stream_url: newCameraStreamUrl
-      });
-      toast.success("Camera added successfully");
-
-      // Reset form
-      setNewCameraName('');
-      setNewCameraLocation('');
-      setNewCameraStreamUrl('');
-      // Leave lat/lng as is for convenience
-    } catch (error) {
-      console.error("Failed to add camera:", error);
-      toast.error("Failed to add camera");
-    } finally {
-      setIsAddingCamera(false);
     }
   };
 
@@ -371,95 +332,6 @@ export const Settings: React.FC = () => {
           </div>
         )}
 
-        {/* Camera & Streams Management (Admin Only) */}
-        {user?.role === 'admin' && (
-          <div className="glass-panel rounded-2xl p-8">
-            <div className="flex items-center mb-8">
-              <div className="p-3 bg-gradient-to-br from-purple-500/20 to-purple-600/5 rounded-xl mr-5 border border-purple-500/20 shadow-lg shadow-purple-500/10">
-                <Video className="w-8 h-8 text-purple-400" />
-              </div>
-              <div>
-                <h3 className="text-xl font-bold text-white">Cameras & Streams</h3>
-                <p className="text-sm text-slate-400">Add dynamic camera streams (RTSP or local .mp4)</p>
-              </div>
-            </div>
-
-            <form onSubmit={handleAddCamera} className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-slate-300 mb-1">Camera Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={newCameraName}
-                    onChange={(e) => setNewCameraName(e.target.value)}
-                    placeholder="e.g. King Fahd Rd Cam 1"
-                    className="bg-white/5 border border-white/10 rounded-lg px-4 py-2 w-full text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-purple-500/50"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-300 mb-1">Location Details *</label>
-                  <input
-                    type="text"
-                    required
-                    value={newCameraLocation}
-                    onChange={(e) => setNewCameraLocation(e.target.value)}
-                    placeholder="e.g. Intersection of Olaya & Tahlia"
-                    className="bg-white/5 border border-white/10 rounded-lg px-4 py-2 w-full text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-purple-500/50"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-slate-300 mb-1">Latitude</label>
-                  <input
-                    type="text"
-                    value={newCameraLat}
-                    onChange={(e) => setNewCameraLat(e.target.value)}
-                    placeholder="24.7136"
-                    className="bg-white/5 border border-white/10 rounded-lg px-4 py-2 w-full text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-purple-500/50"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-300 mb-1">Longitude</label>
-                  <input
-                    type="text"
-                    value={newCameraLng}
-                    onChange={(e) => setNewCameraLng(e.target.value)}
-                    placeholder="46.6753"
-                    className="bg-white/5 border border-white/10 rounded-lg px-4 py-2 w-full text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-purple-500/50"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-slate-300 mb-1">Stream URL *</label>
-                <input
-                  type="text"
-                  required
-                  value={newCameraStreamUrl}
-                  onChange={(e) => setNewCameraStreamUrl(e.target.value)}
-                  placeholder="e.g. http://localhost:5173/test_videos/cars7.mp4 or rtsp://..."
-                  className="bg-white/5 border border-white/10 rounded-lg px-4 py-2 w-full text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-purple-500/50"
-                />
-                <p className="text-xs text-slate-500 mt-2">
-                  To stream a local test video safely, place the video file in `tests/test_videos/` and use the Vite URL, e.g. `http://localhost:5173/test_videos/file.mp4`.
-                </p>
-              </div>
-
-              <div className="pt-2">
-                <button
-                  type="submit"
-                  disabled={isAddingCamera}
-                  className="w-full flex items-center justify-center px-4 py-3 bg-purple-500 hover:bg-purple-600 disabled:bg-slate-700 text-white font-bold rounded-xl transition-colors shadow-lg shadow-purple-500/30"
-                >
-                  {isAddingCamera ? 'Adding Camera...' : 'Add Camera Stream'}
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
 
       </div>
 
