@@ -1,6 +1,6 @@
 # SAIR Integration & System Tests Guide
 
-This document provides a summary of the integration and system tests created for the **SAIR (Smart Accident Identification and Response)** project, covering both the Backend (FastAPI, Detection Engine, SQLite) and the Frontend (React, Vite).
+This document provides a summary of the integration and system tests created for the **SAIR (Smart Accident Identification and Response)** project, covering both the Backend (FastAPI, Detection Engine, Supabase) and the Frontend (React, Vite).
 
 ---
 
@@ -55,7 +55,7 @@ npm run test
 The following tables detail the specific test scenarios covered across both the frontend and backend architectures.
 
 ### Backend Integration Tests (`tests/integration_test/`)
-These tests verify the interaction between the FastAPI server and the `SQLiteDatabase` using isolated mock setups.
+These tests verify the interaction between the FastAPI server and the data layer using isolated mock setups to prevent polluting the production Supabase project.
 
 | Test ID | Scenario Definition | Execution Steps / Coverage | Expected Outcome |
 | :--- | :--- | :--- | :--- |
@@ -69,10 +69,10 @@ These tests simulate End-to-End detection pipelines matching real-world traffic 
 
 | Test ID | Scenario Definition | Execution Steps / Coverage | Expected Outcome |
 | :--- | :--- | :--- | :--- |
-| **SYS-B01** | Complete Accident Detection Pipeline | 1. Initialize DB and engine<br>2. Tracker simulates sequential vehicle stops<br>3. `AccidentDetector` evaluates timer thresholds | Incident is officially logged into SQLite database with correct metadata and lane ID. |
+| **SYS-B01** | Complete Accident Detection Pipeline | 1. Initialize DB and engine<br>2. Tracker simulates sequential vehicle stops<br>3. `AccidentDetector` evaluates timer thresholds | Incident is officially logged into the test database (mocking Supabase) with correct metadata and lane ID. |
 | **SYS-B02** | False Positive Traffic Resilience | 1. Vehicle stops briefly (triggering stationary flag)<br>2. Vehicle resumes motion *before* critical threshold triggers | No accident is falsely reported; vehicle state resets to moving seamlessly. |
 | **SYS-B03** | Camera Stream Thread Recovery | Simulates a sudden `cv2.VideoCapture` disconnect while a thread is monitoring tracking data. | Thread successfully catches exception, rebuilds tracker memory, and reconnects without crashing the server. |
-| **SYS-B04** | Concurrent Multi-Camera Scaling | Spawns multiple `CameraProcessor` threads simultaneously feeding mock data into a shared SQLite connection pool. | Engine accurately processes multiple streams without database lockouts or cross-contamination of bounding boxes. |
+| **SYS-B04** | Concurrent Multi-Camera Scaling | Spawns multiple `CameraProcessor` threads simultaneously feeding mock data into a shared database connection pool. | Engine accurately processes multiple streams without database lockouts or cross-contamination of bounding boxes. |
 
 ### Frontend Integration Tests (`sair-dashboard/__integration_tests__/`)
 Verifies Context Providers and UI component state synchronizations utilizing mocked APIs.
