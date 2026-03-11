@@ -39,7 +39,6 @@ def mock_db_instance():
 @pytest.fixture(scope="module")
 def test_client(mock_db_instance):
     """Initializes the FastAPI TestClient with intercepted dependencies."""
-    print("\n[Mock] Injecting Supabase dependency intercepts to prevent cloud data pollution...")
     
     dashboard_path = os.path.join(PROJECT_ROOT, "sair-dashboard")
     if dashboard_path not in sys.path:
