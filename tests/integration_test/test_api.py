@@ -131,8 +131,34 @@ def test_incidents_integration(test_client: TestClient):
 def test_signals_integration(test_client: TestClient):
     """IT-04: Verify signal configuration updates."""
     print("\n--- Starting IT-04: API Signal Control Flow ---")
-    
+
     print("Step 1: Pinging /api/signals to simulate IoT hardware sync")
     response = test_client.get("/api/signals")
     assert response.status_code == 200
     print("IT-04 Completed successfully.")
+
+
+def test_analytics_integration(test_client: TestClient):
+    """IT-05: Verify analytics dashboard aggregation endpoint."""
+    print("\n--- Starting IT-05: Analytics Aggregation ---")
+
+    print("Step 1: Requesting /api/analytics to retrieve dashboard summary")
+    response = test_client.get("/api/analytics")
+    assert response.status_code == 200
+
+    print("Step 2: Verifying response contains required analytics fields")
+    data = response.json()
+    assert "total_cameras" in data
+    assert "total_incidents" in data
+    assert "active_incidents" in data
+    assert "resolved_incidents" in data
+
+    print("Step 3: Verifying incident counts are consistent")
+    assert data["total_incidents"] == data["active_incidents"] + data["resolved_incidents"]
+
+    print("Step 4: Checking health endpoint returns system status")
+    health_response = test_client.get("/health")
+    assert health_response.status_code == 200
+    assert health_response.json().get("status") == "healthy"
+
+    print("IT-05 Completed successfully.")

@@ -6,13 +6,20 @@ import { SignalProvider } from '../context/SignalContext';
 import { SignalControlPanel } from '../components/SignalControlPanel';
 import { SignalStatus, SignalMode } from '../types';
 import { toast } from 'react-toastify';
-import { setAllSignalsStatus, setAllSignalsAuto } from '../services/api';
+import { setAllSignalsStatus, setAllSignalsAuto, getIncidents, getCameras, resolveIncident } from '../services/api';
+import { IncidentProvider, useIncidents } from '../context/IncidentContext';
+import { CameraProvider, useCameras } from '../context/CameraContext';
 
 // Mock the API service functions
 vi.mock('../services/api', () => ({
     setAllSignalsStatus: vi.fn(),
     setAllSignalsAuto: vi.fn(),
-    // Add other exported functions from api.ts if they are used elsewhere and need mocking
+    getIncidents: vi.fn(),
+    resolveIncident: vi.fn(),
+    getCameras: vi.fn(),
+    createCamera: vi.fn(),
+    updateCamera: vi.fn(),
+    deleteCamera: vi.fn(),
 }));
 
 const mockFetch = vi.fn();
@@ -115,5 +122,87 @@ describe('Frontend Integration - SignalControlPanel with SignalProvider', () => 
             expect(toast.success).toHaveBeenCalled();
             expect(setAllSignalsAuto).toHaveBeenCalled();
         });
+    });
+});
+
+// ── IT-F04 & IT-F05: Context integration tests ──────────────────────────────
+
+describe('Frontend Integration - IncidentProvider with context consumer', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+    });
+
+    it('IT-F04: IncidentProvider loads incidents and computes active count correctly', async () => {
+        getIncidents.mockResolvedValueOnce([
+            { id: 1, camera_id: 'CAM-01', incident_type: 'accident', severity: 'high', status: 'active', timestamp: '2024-01-01T00:00:00', lane: 1, confidence: 0.95 },
+            { id: 2, camera_id: 'CAM-01', incident_type: 'stalled_vehicle', severity: 'medium', status: 'resolved', timestamp: '2024-01-01T01:00:00', lane: 2, confidence: 0.80 },
+        ]);
+
+        const TestConsumer: React.FC = () => {
+            const { incidents, activeIncidentsCount, isLoading } = useIncidents();
+            if (isLoading) return <div>Loading...</div>;
+            return (
+                <div>
+                    <span data-testid="active-count">{activeIncidentsCount}</span>
+                    <span data-testid="total-count">{incidents.length}</span>
+                </div>
+            );
+        };
+
+        render(
+            <MemoryRouter>
+                <IncidentProvider>
+                    <TestConsumer />
+                </IncidentProvider>
+            </MemoryRouter>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('active-count').textContent).toBe('1');
+        });
+
+        expect(screen.getByTestId('total-count').textContent).toBe('2');
+        expect(getIncidents).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('Frontend Integration - CameraProvider with context consumer', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+    });
+
+    it('IT-F05: CameraProvider loads cameras and exposes them via context', async () => {
+        getCameras.mockResolvedValueOnce([
+            { id: 'CAM-01', name: 'North Gate Camera', location: 'North Gate', latitude: 24.7, longitude: 46.7, status: 'online', stream_url: 'rtsp://cam01' },
+            { id: 'CAM-02', name: 'South Gate Camera', location: 'South Gate', latitude: 24.6, longitude: 46.6, status: 'offline', stream_url: 'rtsp://cam02' },
+        ]);
+
+        const TestConsumer: React.FC = () => {
+            const { cameras, isLoading } = useCameras();
+            if (isLoading) return <div>Loading...</div>;
+            return (
+                <ul>
+                    {cameras.map(c => (
+                        <li key={c.id} data-testid={`camera-${c.id}`}>{c.name}</li>
+                    ))}
+                </ul>
+            );
+        };
+
+        render(
+            <MemoryRouter>
+                <CameraProvider>
+                    <TestConsumer />
+                </CameraProvider>
+            </MemoryRouter>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('camera-CAM-01')).toBeDefined();
+        });
+
+        expect(screen.getByText('North Gate Camera')).toBeDefined();
+        expect(screen.getByText('South Gate Camera')).toBeDefined();
+        expect(getCameras).toHaveBeenCalledTimes(1);
     });
 });
