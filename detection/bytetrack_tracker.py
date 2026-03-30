@@ -129,12 +129,13 @@ class ByteTrackVehicleTracker:
             stationary_check_frames: Number of frames to analyze for movement.
         """
         # Initialize Supervision ByteTrack
-        self.byte_tracker = sv.ByteTrack(
+        self._init_params = dict(
             track_activation_threshold=track_activation_threshold,
             lost_track_buffer=lost_track_buffer,
             minimum_matching_threshold=minimum_matching_threshold,
             frame_rate=frame_rate
         )
+        self.byte_tracker = sv.ByteTrack(**self._init_params)
 
         # Stationary detection parameters
         self.movement_threshold = movement_threshold
@@ -376,16 +377,12 @@ class ByteTrackVehicleTracker:
                         del self._class_map[vehicle_id]
                     continue
 
-                # With exit detection, trust ByteTrack's buffer - no extra grace period
-                # Only keep vehicles if they're stationary (accidents)
-                if vehicle.stationary_duration < 10.0:
-                    # Non-accident disappeared - ByteTrack handles buffer (30 frames)
-                    # Use 1.0s as a safety cleanup for lost tracks that aren't exits
-                    time_since_seen = current_time - vehicle.last_seen
-                    if time_since_seen > 1.0:
-                        del self.vehicles[vehicle_id]
-                        if vehicle_id in self._class_map:
-                            del self._class_map[vehicle_id]
+                # Remove any vehicle not seen for more than 2 seconds
+                time_since_seen = current_time - vehicle.last_seen
+                if time_since_seen > 2.0:
+                    del self.vehicles[vehicle_id]
+                    if vehicle_id in self._class_map:
+                        del self._class_map[vehicle_id]
 
         # Return confirmed vehicles (matching original interface)
         return [v for v in self.vehicles.values() if v.is_confirmed]
@@ -409,12 +406,7 @@ class ByteTrackVehicleTracker:
         self.vehicles.clear()
         self._class_map.clear()
         # Reset ByteTrack internal state
-        self.byte_tracker = sv.ByteTrack(
-            track_activation_threshold=self.byte_tracker.track_activation_threshold,
-            lost_track_buffer=self.byte_tracker.lost_track_buffer,
-            minimum_matching_threshold=self.byte_tracker.minimum_matching_threshold,
-            frame_rate=self.byte_tracker.frame_rate
-        )
+        self.byte_tracker = sv.ByteTrack(**self._init_params)
 
     def get_stats(self) -> Dict:
         """Get tracker statistics for debugging and monitoring.

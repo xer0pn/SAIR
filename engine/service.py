@@ -20,15 +20,22 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("DetectionEngine")
 
 
-def _load_detection_config() -> dict:
-    """Read detection settings from config/config.yaml."""
+def _load_full_config() -> dict:
+    """Read full config/config.yaml and return as dict."""
     try:
         config_path = os.path.join(os.path.dirname(__file__), '..', 'config', 'config.yaml')
         with open(config_path) as f:
-            cfg = yaml.safe_load(f)
-        return cfg.get('detection', {})
+            return yaml.safe_load(f) or {}
     except Exception:
         return {}
+
+
+def _load_detection_config() -> dict:
+    return _load_full_config().get('detection', {})
+
+
+def _load_tracking_config() -> dict:
+    return _load_full_config().get('tracking', {})
 
 
 def _load_stationary_threshold() -> float:
@@ -86,6 +93,40 @@ def _fetch_lane_polygons(db: Database, camera_id: str) -> List[Dict]:
         return []
 
 
+def _deduplicate_tracks(vehicles):
+    """Remove duplicate ByteTrack tracks for the same physical vehicle.
+
+    ByteTrack can create multiple tracks per car when YOLO gives slightly
+    offset detections at different scales. This merges tracks whose centers
+    are within 50% of the larger box's width of each other, keeping the
+    track with the longest history (most reliable stationary state).
+    """
+    if len(vehicles) <= 1:
+        return vehicles
+
+    # Sort by total_duration descending — keep the most established track
+    sorted_v = sorted(vehicles, key=lambda v: v.total_duration, reverse=True)
+    kept = []
+    for v in sorted_v:
+        cx, cy = v.center if hasattr(v, 'center') else (
+            (v.bbox[0] + v.bbox[2]) // 2, (v.bbox[1] + v.bbox[3]) // 2
+        )
+        box_w = max(v.bbox[2] - v.bbox[0], 1)
+        threshold = box_w * 0.6  # 60% of box width — scales with car size/distance
+        duplicate = False
+        for k in kept:
+            kx, ky = k.center if hasattr(k, 'center') else (
+                (k.bbox[0] + k.bbox[2]) // 2, (k.bbox[1] + k.bbox[3]) // 2
+            )
+            dist = np.sqrt((cx - kx) ** 2 + (cy - ky) ** 2)
+            if dist < threshold:
+                duplicate = True
+                break
+        if not duplicate:
+            kept.append(v)
+    return kept
+
+
 def _assign_lane(vehicle_bbox: Tuple, lane_polygons: List[Dict]) -> int:
     """
     Assign a vehicle to a lane by checking which polygon contains
@@ -134,17 +175,49 @@ class CameraProcessor(threading.Thread):
         else:
             logger.info(f"[{camera_id}] No lane polygons configured — lane assignment disabled")
 
-        self.detector = VehicleDetector(model_name="yolov8n", confidence_threshold=conf_threshold)
-        self.tracker = VehicleTracker()
+        det_cfg = _load_detection_config()
+        self.tracking_cfg = _load_tracking_config()
+
+        self.detector = VehicleDetector(
+            model_name=det_cfg.get('model', 'yolov8n'),
+            confidence_threshold=conf_threshold,
+        )
+        self.tracker = self._make_tracker()
         self.accident_detector = AccidentDetector(stationary_threshold=threshold)
+
+    def _make_tracker(self) -> VehicleTracker:
+        """Create a VehicleTracker using values from config.yaml tracking section."""
+        t = self.tracking_cfg
+        return VehicleTracker(
+            track_activation_threshold=float(t.get('track_activation_threshold', 0.25)),
+            lost_track_buffer=int(t.get('lost_track_buffer', 3)),
+            minimum_matching_threshold=float(t.get('minimum_matching_threshold', 0.5)),
+            frame_rate=int(t.get('frame_rate', 30)),
+            movement_threshold=float(t.get('movement_threshold', 25.0)),
+            stationary_check_frames=int(t.get('stationary_check_frames', 15)),
+        )
 
     def run(self):
         logger.info(f"Starting processor for camera {self.camera_id}")
-        cap = cv2.VideoCapture(self.stream_url)
-        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        
+        cap = None
+        while not self.stopped:
+            cap = cv2.VideoCapture(self.stream_url)
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 
-        if not cap.isOpened():
-            logger.error(f"Failed to open stream for camera {self.camera_id}: {self.stream_url}")
+            if cap.isOpened():
+                break
+            
+            logger.error(f"Failed to open stream for {self.camera_id}, retrying in 5 seconds...")
+            cap.release()
+            
+            # Wait 5 seconds before retrying, breaking early if stopped
+            for _ in range(50):
+                if self.stopped:
+                    return
+                time.sleep(0.1)
+
+        if self.stopped:
             return
 
         fps = cap.get(cv2.CAP_PROP_FPS) or 30
@@ -161,7 +234,7 @@ class CameraProcessor(threading.Thread):
                     time.sleep(2)
                     cap = cv2.VideoCapture(self.stream_url)
                     # Reset tracker and accident state — prevents stale stationary timers on loop
-                    self.tracker = VehicleTracker()
+                    self.tracker = self._make_tracker()
                     self.accident_detector = AccidentDetector(
                         stationary_threshold=self.accident_detector.stationary_threshold
                     )
@@ -174,6 +247,7 @@ class CameraProcessor(threading.Thread):
 
                 # 2. Tracking
                 tracked_vehicles = self.tracker.update(detections)
+                tracked_vehicles = _deduplicate_tracks(tracked_vehicles)
 
                 # 3. Lane assignment — update each vehicle's lane using calibrated polygons
                 for vehicle in tracked_vehicles:
@@ -224,8 +298,6 @@ class CameraProcessor(threading.Thread):
                     cv2.rectangle(annotated_frame, (x1, y1), (x2, y2), color, 2)
                     
                     label = obj.class_name
-                    if lane_idx > 0:
-                        label += f" L{lane_idx}"
                     if obj.is_stationary:
                         label += f" {obj.stationary_duration:.0f}s"
                     
@@ -241,13 +313,6 @@ class CameraProcessor(threading.Thread):
                     for lane in self.lane_polygons:
                         poly = lane["points"]
                         cv2.polylines(annotated_frame, [poly], isClosed=True, color=(0, 220, 255), thickness=2)
-                        cx = int(poly[:, 0].mean())
-                        cy = int(poly[:, 1].mean())
-                        cv2.putText(
-                            annotated_frame, lane["name"],
-                            (cx - 30, cy),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 220, 255), 2
-                        )
 
                 # 7. Push to frame buffer
                 _, buffer = cv2.imencode('.jpg', annotated_frame)
@@ -323,7 +388,7 @@ class DetectionService:
             except Exception as e:
                 logger.error(f"Error monitoring cameras: {e}")
 
-            time.sleep(600)
+            time.sleep(30)
 
     def set_processing(self, camera_id: str, enabled: bool, stream_url: str = None):
         """Start or stop processing for a specific camera immediately."""

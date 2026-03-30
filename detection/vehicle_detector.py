@@ -124,15 +124,16 @@ class VehicleDetector:
             if self.tracker_type:
                 # Use native tracking
                 results = self.model.track(
-                    frame, 
-                    persist=True, 
+                    frame,
+                    persist=True,
                     tracker=self.tracker_type,
                     verbose=False,
-                    conf=self.confidence_threshold
+                    conf=self.confidence_threshold,
+                    iou=0.15  # NMS threshold — suppresses duplicate overlapping boxes
                 )
             else:
                 # Standard detection
-                results = self.model(frame, verbose=False)
+                results = self.model(frame, verbose=False, iou=0.15)  # NMS threshold
 
             # DEBUG
             # print(f"Tracker: {self.tracker_type}, Results: {len(results)}")
@@ -201,7 +202,35 @@ class VehicleDetector:
             print(f"[VehicleDetector] Error during inference: {e}")
             return []
 
-        return detections
+        return self._deduplicate(detections)
+
+    def _deduplicate(self, detections: List[Detection], center_threshold: int = 60) -> List[Detection]:
+        """Remove duplicate detections of the same vehicle.
+
+        IoU-based NMS misses duplicates when boxes are offset at different scales.
+        This pass removes any detection whose center is within `center_threshold`
+        pixels of a higher-confidence detection.
+        """
+        if len(detections) <= 1:
+            return detections
+
+        # Sort highest confidence first
+        sorted_dets = sorted(detections, key=lambda d: d.confidence, reverse=True)
+        kept = []
+
+        for det in sorted_dets:
+            cx, cy = det.center
+            too_close = False
+            for kept_det in kept:
+                kx, ky = kept_det.center
+                dist = np.sqrt((cx - kx) ** 2 + (cy - ky) ** 2)
+                if dist < center_threshold:
+                    too_close = True
+                    break
+            if not too_close:
+                kept.append(det)
+
+        return kept
 
 
 

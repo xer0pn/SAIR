@@ -2,9 +2,9 @@ detection:
   # Model options:
   #   yolov8n       – standard bbox-only (fastest)
   #   yolov8n-seg   – segmentation masks; reduces ID swaps in dense congestion (~20-30% slower)
-  model: "yolov8n-seg"
+  model: "yolov8n"
   # Confidence threshold: 0.7 filters false positives while catching partially occluded vehicles
-  confidence_threshold: 0.7
+  confidence_threshold: 0.70
   # Seconds a vehicle must be stationary before triggering accident detection
   stationary_threshold_seconds: 20
   # Vehicle classes from COCO dataset
@@ -43,7 +43,7 @@ tracking:
   # ByteTrack — robust multi-object tracking with occlusion handling
   movement_threshold: 25
   stationary_check_frames: 15
-  track_activation_threshold: 0.2
-  lost_track_buffer: 5
-  minimum_matching_threshold: 0.7
+  track_activation_threshold: 0.25
+  lost_track_buffer: 3
+  minimum_matching_threshold: 0.5
   frame_rate: 30

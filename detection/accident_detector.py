@@ -71,6 +71,9 @@ class AccidentDetector:
         lane: int
     ) -> bool:
         """Check if multiple stationary vehicles indicate traffic jam."""
+        # Skip lane=0 (unassigned) — can't determine jam without lane config
+        if lane == 0:
+            return False
         stationary_in_lane = sum(
             1 for v in vehicles
             if v.lane == lane and v.stationary_duration > 10

@@ -63,8 +63,9 @@ def generate_mediamtx_config():
             f" -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0"
             f" -b:v 800k -an -f rtsp rtsp://localhost:8554/{stream_name}"
         )
-        lines.append(f"    runOnInit: {ffmpeg_cmd}")
-        lines.append(f"    runOnInitRestart: yes")
+        lines.append(f"    runOnDemand: {ffmpeg_cmd}")
+        lines.append(f"    runOnDemandRestart: yes")
+        lines.append(f"    runOnDemandCloseAfter: 10s")
         lines.append("")
 
     config_path = os.path.join(DASHBOARD_DIR, "mediamtx.yml")

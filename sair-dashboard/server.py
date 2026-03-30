@@ -158,7 +158,13 @@ manager = ConnectionManager()
 
 
 async def check_camera_health():
-    """Background task to check camera stream accessibility."""
+    """Background task to check camera stream accessibility.
+
+    A camera is considered online if:
+    1. The detection engine has active frames in frame_buffer for it, OR
+    2. Its stream URL is directly reachable (RTSP/HTTP validation).
+    This prevents false-offline status when using file/local video sources.
+    """
     from routes.cameras import validate_stream_url
 
     while True:
@@ -179,8 +185,14 @@ async def check_camera_health():
                     cam.get("status") if isinstance(cam, dict) else cam["status"]
                 )
 
-                is_valid, message = validate_stream_url(stream_url, timeout=5)
-                new_status = "online" if is_valid else "offline"
+                # If the detection engine is actively producing frames for this
+                # camera, it is online regardless of the raw RTSP URL check.
+                if camera_id in frame_buffer:
+                    new_status = "online"
+                    message = "Detection engine active"
+                else:
+                    is_valid, message = validate_stream_url(stream_url, timeout=5)
+                    new_status = "online" if is_valid else "offline"
 
                 if new_status != current_status:
                     db.update_camera(camera_id, {"status": new_status})
