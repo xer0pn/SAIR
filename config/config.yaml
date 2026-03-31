@@ -47,3 +47,12 @@ tracking:
   lost_track_buffer: 3
   minimum_matching_threshold: 0.5
   frame_rate: 30
+
+stop_zones:
+  # Define polygons where stationary vehicles should NOT trigger accident alerts.
+  # Coordinates are in 640x480 native camera resolution.
+  # Each zone needs a name and at least 3 points forming a polygon.
+  # Example:
+  #   - name: "intersection_north"
+  #     points: [[50, 100], [200, 100], [200, 250], [50, 250]]
+  zones: []
