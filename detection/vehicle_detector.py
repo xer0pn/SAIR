@@ -129,11 +129,11 @@ class VehicleDetector:
                     tracker=self.tracker_type,
                     verbose=False,
                     conf=self.confidence_threshold,
-                    iou=0.15  # NMS threshold — suppresses duplicate overlapping boxes
+                    iou=0.15  # NMS IoU=0.15 — aggressive suppression for fixed overhead cam. See docs/NMS_IoU_RATIONALE.md
                 )
             else:
                 # Standard detection
-                results = self.model(frame, verbose=False, iou=0.15)  # NMS threshold
+                results = self.model(frame, verbose=False, iou=0.15)  # NMS IoU=0.15 — see docs/NMS_IoU_RATIONALE.md
 
             # DEBUG
             # print(f"Tracker: {self.tracker_type}, Results: {len(results)}")
