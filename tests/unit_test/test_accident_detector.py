@@ -237,3 +237,64 @@ class TestAccidentDataStorage:
         assert isinstance(d['vehicle_id'], int)
         assert isinstance(d['confidence'], float)
         assert isinstance(d['timestamp'], str)
+
+
+# ===================================================================
+# Stop Zone Awareness
+# ===================================================================
+
+class TestStopZoneAwareness:
+    """Vehicles stationary inside configured stop zones should NOT trigger accident alerts."""
+
+    def test_stop_zone_prevents_false_positive(self, accident_detector_with_stop_zones):
+        """Vehicle stationary inside stop zone polygon -> no accident."""
+        vehicle = make_vehicle(
+            vehicle_id=1,
+            centroid=(200, 200),  # Inside the (100,100)-(300,300) zone
+            bbox=(150, 150, 250, 250),
+            stationary_since=time.time() - 90,
+            confidence=0.8,
+            lane=1,
+        )
+        accidents = accident_detector_with_stop_zones.check([vehicle])
+        assert len(accidents) == 0, "Vehicle inside stop zone should NOT trigger accident"
+
+    def test_vehicle_outside_stop_zone_still_detected(self, accident_detector_with_stop_zones):
+        """Vehicle stationary outside all stop zones -> accident detected normally."""
+        vehicle = make_vehicle(
+            vehicle_id=2,
+            centroid=(400, 400),  # Outside the (100,100)-(300,300) zone
+            bbox=(350, 350, 450, 450),
+            stationary_since=time.time() - 90,
+            confidence=0.8,
+            lane=2,
+        )
+        accidents = accident_detector_with_stop_zones.check([vehicle])
+        assert len(accidents) == 1, "Vehicle outside stop zone should still trigger accident"
+        assert accidents[0].vehicle_id == 2
+
+    def test_no_stop_zones_configured_behaves_normally(self, accident_detector):
+        """Default detector (no stop zones) -> all stationary vehicles detected."""
+        vehicle = make_vehicle(
+            vehicle_id=3,
+            centroid=(200, 200),
+            bbox=(150, 150, 250, 250),
+            stationary_since=time.time() - 90,
+            confidence=0.8,
+            lane=1,
+        )
+        accidents = accident_detector.check([vehicle])
+        assert len(accidents) == 1, "Without stop zones, vehicle should be detected as accident"
+
+    def test_vehicle_on_stop_zone_edge(self, accident_detector_with_stop_zones):
+        """Vehicle centroid exactly on polygon edge -> treated as inside (filtered)."""
+        vehicle = make_vehicle(
+            vehicle_id=4,
+            centroid=(100, 200),  # On left edge of (100,100)-(300,300)
+            bbox=(50, 150, 150, 250),
+            stationary_since=time.time() - 90,
+            confidence=0.8,
+            lane=1,
+        )
+        accidents = accident_detector_with_stop_zones.check([vehicle])
+        assert len(accidents) == 0, "Vehicle on edge of stop zone should be filtered"

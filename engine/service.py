@@ -178,12 +178,23 @@ class CameraProcessor(threading.Thread):
         det_cfg = _load_detection_config()
         self.tracking_cfg = _load_tracking_config()
 
+        # Load stop zones from config
+        full_cfg = _load_full_config()
+        stop_zone_cfg = full_cfg.get('stop_zones', {})
+        self._stop_zones = stop_zone_cfg.get('zones', [])
+        if self._stop_zones:
+            names = [z.get("name", "unnamed") for z in self._stop_zones]
+            logger.info(f"[{camera_id}] Loaded {len(self._stop_zones)} stop zone(s): {names}")
+
         self.detector = VehicleDetector(
             model_name=det_cfg.get('model', 'yolov8n'),
             confidence_threshold=conf_threshold,
         )
         self.tracker = self._make_tracker()
-        self.accident_detector = AccidentDetector(stationary_threshold=threshold)
+        self.accident_detector = AccidentDetector(
+            stationary_threshold=threshold,
+            stop_zones=self._stop_zones,
+        )
 
     def _make_tracker(self) -> VehicleTracker:
         """Create a VehicleTracker using values from config.yaml tracking section."""
@@ -236,7 +247,8 @@ class CameraProcessor(threading.Thread):
                     # Reset tracker and accident state — prevents stale stationary timers on loop
                     self.tracker = self._make_tracker()
                     self.accident_detector = AccidentDetector(
-                        stationary_threshold=self.accident_detector.stationary_threshold
+                        stationary_threshold=self.accident_detector.stationary_threshold,
+                        stop_zones=self.accident_detector.stop_zones,
                     )
                     # Refresh lane polygons in case they were updated in the dashboard
                     self.lane_polygons = _fetch_lane_polygons(self.db, self.camera_id)

@@ -75,3 +75,19 @@ def accident_detector():
         min_confidence=0.5,
         traffic_jam_threshold=3,
     )
+
+
+@pytest.fixture
+def accident_detector_with_stop_zones():
+    """AccidentDetector with a rectangular stop zone covering (100,100)-(300,300)."""
+    return AccidentDetector(
+        stationary_threshold=60.0,
+        min_confidence=0.5,
+        traffic_jam_threshold=3,
+        stop_zones=[
+            {
+                "name": "test_intersection",
+                "points": [[100, 100], [300, 100], [300, 300], [100, 300]],
+            }
+        ],
+    )
