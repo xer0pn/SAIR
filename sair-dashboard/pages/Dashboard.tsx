@@ -10,8 +10,9 @@ import { useCameras } from '../context/CameraContext';
 import { useIncidents } from '../context/IncidentContext';
 import { useSignals } from '../context/SignalContext';
 import { getHourlyTraffic, getAnalytics, TrafficData } from '../services/api';
-import { TrafficCone } from 'lucide-react';
+import { TrafficCone, ShieldCheck } from 'lucide-react';
 import { EmergencyDispatch } from '../types';
+import { AiStatusWidget } from '../components/AiStatusWidget';
 
 export const Dashboard: React.FC = () => {
   const navigate = useNavigate();
@@ -165,56 +166,62 @@ export const Dashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* Recent Incidents (Mini) */}
-        <div className="glass-panel rounded-3xl p-8 flex flex-col relative overflow-hidden">
-          <div className="flex items-center justify-between mb-8 relative z-10">
-            <div>
-              <h3 className="text-xl font-bold text-white tracking-tight">Incidents</h3>
-              <p className="text-xs text-slate-500 mt-1 uppercase tracking-wider">Real-time feed</p>
-            </div>
-            <button
-              onClick={() => navigate('/incidents')}
-              className="text-xs text-yellow-400 font-bold uppercase tracking-wider hover:text-yellow-300 transition-colors flex items-center group/btn"
-            >
-              View All
-              <ArrowRight className="w-3 h-3 ml-1 group-hover/btn:translate-x-1 transition-transform" />
-            </button>
-          </div>
+        {/* Sidebar Column: AI Status & Recent Incidents */}
+        <div className="lg:col-span-1 flex flex-col space-y-6 overflow-hidden">
+          {/* AI Tracking Health Widget */}
+          <AiStatusWidget />
 
-          <div className="space-y-4 flex-1 overflow-y-auto pr-2 custom-scrollbar relative z-10">
-            {recentIncidents.length === 0 ? (
-              <div className="flex flex-col items-center justify-center h-full text-slate-500">
-                <AlertTriangle className="w-12 h-12 opacity-20 mb-4" />
-                <p className="text-sm">No incidents detected</p>
+          {/* Recent Incidents (Mini) */}
+          <div className="glass-panel rounded-3xl p-8 flex flex-col flex-1 relative overflow-hidden bg-[#0f1115]/50 border border-white/5">
+            <div className="flex items-center justify-between mb-8 relative z-10">
+              <div>
+                <h3 className="text-xl font-bold text-white tracking-tight">Incidents</h3>
+                <p className="text-xs text-slate-500 mt-1 uppercase tracking-wider">Real-time feed</p>
               </div>
-            ) : (
-              recentIncidents.map((incident) => (
-                <div
-                  key={incident.id}
-                  className="group p-4 bg-white/5 hover:bg-white/10 rounded-2xl border border-white/5 transition-all duration-300 cursor-pointer relative overflow-hidden"
-                  onClick={() => navigate('/incidents')}
-                >
-                  <div className="flex items-start">
-                    <div className={`mt-1.5 w-2 h-2 rounded-full mr-4 shrink-0 ${incident.resolved ? 'bg-green-500' : 'bg-red-500 animate-pulse shadow-[0_0_8px_#ef4444]'}`}></div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between w-full mb-1">
-                        <p className="text-sm font-bold text-slate-100 truncate group-hover:text-yellow-400 transition-colors">{incident.type}</p>
-                        <span className="text-[10px] text-slate-500 font-mono">{new Date(incident.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                      </div>
-                      <p className="text-xs text-slate-400 line-clamp-2 leading-relaxed mb-3">{incident.description}</p>
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] bg-black/40 px-2 py-1 rounded text-slate-400 border border-white/5">{incident.cameraId}</span>
-                        {incident.resolved ? (
-                          <CheckCircle className="w-4 h-4 text-green-500/50" />
-                        ) : (
-                          <span className="text-[10px] font-bold text-black bg-yellow-400 px-3 py-1 rounded-full">ACTION REQ.</span>
-                        )}
+              <button
+                onClick={() => navigate('/incidents')}
+                className="text-xs text-yellow-400 font-bold uppercase tracking-wider hover:text-yellow-300 transition-colors flex items-center group/btn"
+              >
+                View All
+                <ArrowRight className="w-3 h-3 ml-1 group-hover/btn:translate-x-1 transition-transform" />
+              </button>
+            </div>
+
+            <div className="space-y-4 flex-1 overflow-y-auto pr-2 custom-scrollbar relative z-10">
+              {recentIncidents.length === 0 ? (
+                <div className="flex flex-col items-center justify-center h-full text-slate-500">
+                  <AlertTriangle className="w-12 h-12 opacity-20 mb-4" />
+                  <p className="text-sm">No incidents detected</p>
+                </div>
+              ) : (
+                recentIncidents.map((incident) => (
+                  <div
+                    key={incident.id}
+                    className="group p-4 bg-white/5 hover:bg-white/10 rounded-2xl border border-white/5 transition-all duration-300 cursor-pointer relative overflow-hidden"
+                    onClick={() => navigate('/incidents')}
+                  >
+                    <div className="flex items-start">
+                      <div className={`mt-1.5 w-2 h-2 rounded-full mr-4 shrink-0 ${incident.resolved ? 'bg-green-500' : 'bg-red-500 animate-pulse shadow-[0_0_8px_#ef4444]'}`}></div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between w-full mb-1">
+                          <p className="text-sm font-bold text-slate-100 truncate group-hover:text-yellow-400 transition-colors">{incident.type}</p>
+                          <span className="text-[10px] text-slate-500 font-mono">{new Date(incident.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                        </div>
+                        <p className="text-xs text-slate-400 line-clamp-2 leading-relaxed mb-3">{incident.description}</p>
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] bg-black/40 px-2 py-1 rounded text-slate-400 border border-white/5">{incident.cameraId}</span>
+                          {incident.resolved ? (
+                            <CheckCircle className="w-4 h-4 text-green-500/50" />
+                          ) : (
+                            <span className="text-[10px] font-bold text-black bg-yellow-400 px-3 py-1 rounded-full">ACTION REQ.</span>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
-              ))
-            )}
+                ))
+              )}
+            </div>
           </div>
         </div>
       </div>

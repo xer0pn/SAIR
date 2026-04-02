@@ -101,6 +101,18 @@ class Database(ABC):
         """Delete a traffic signal."""
         pass
 
+    # ==================== Lane Status Methods ====================
+
+    @abstractmethod
+    def get_lane_statuses(self, camera_id: str) -> List[Dict[str, Any]]:
+        """Get status of all lanes for a camera."""
+        pass
+
+    @abstractmethod
+    def update_lane_status(self, camera_id: str, lane: int, status: str) -> bool:
+        """Update the status of a specific lane."""
+        pass
+
     # ==================== User Methods ====================
 
     @abstractmethod
@@ -423,6 +435,54 @@ class SupabaseDatabase(Database):
             print(f"[SupabaseDB] Error deleting signal: {e}")
             return False
 
+    # ==================== Lane Status Methods ====================
+
+    def get_lane_statuses(self, camera_id: str) -> List[Dict[str, Any]]:
+        """Get status of all lanes for a camera."""
+        try:
+            response = (
+                self.client.table("lane_status")
+                .select("*")
+                .eq("camera_id", camera_id)
+                .execute()
+            )
+            return response.data if response.data else []
+        except Exception as e:
+            print(f"[SupabaseDB] Error getting lane statuses: {e}")
+            return []
+
+    def update_lane_status(self, camera_id: str, lane: int, status: str) -> bool:
+        """Update the status of a specific lane using manual upsert pattern."""
+        try:
+            data = {
+                "camera_id": camera_id,
+                "lane": lane,
+                "status": status,
+                "updated_at": datetime.now().isoformat()
+            }
+            if status == "blocked":
+                data["blocked_since"] = datetime.now().isoformat()
+            else:
+                data["blocked_since"] = None
+
+            # 1. Try to update an existing row
+            response = (
+                self.client.table("lane_status")
+                .update(data)
+                .eq("camera_id", camera_id)
+                .eq("lane", lane)
+                .execute()
+            )
+            
+            # 2. If no rows were updated, insert a new one
+            if not response.data:
+                response = self.client.table("lane_status").insert(data).execute()
+
+            return response.data is not None and len(response.data) > 0
+        except Exception as e:
+            print(f"[SupabaseDB] Error updating lane status: {e}")
+            return False
+
     # ==================== User Methods ====================
 
     def get_users(self) -> List[Dict[str, Any]]:
@@ -445,14 +505,13 @@ class SupabaseDatabase(Database):
 
 
 def create_database(config: dict) -> Database:
-    """Factory function to create appropriate database based on config.
+    """Factory function to create the Supabase database.
 
     Args:
         config: Database configuration dictionary with keys:
-            - mode: "sqlite" or "supabase"
-            - sqlite_path: str (for sqlite)
-            - supabase_url: str (for supabase)
-            - supabase_key: str (for supabase)
+            - mode: "supabase"
+            - supabase_url: str
+            - supabase_key: str
 
     Returns:
         Database instance

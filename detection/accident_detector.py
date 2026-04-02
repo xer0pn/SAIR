@@ -4,7 +4,7 @@ Identifies accidents based on stationary vehicle detection.
 """
 
 from dataclasses import dataclass, field
-from typing import List, Dict, Optional, Set
+from typing import List, Dict, Optional, Set, Any
 from datetime import datetime
 import cv2
 import numpy as np
@@ -108,7 +108,7 @@ class AccidentDetector:
 
     def check(
         self,
-        vehicles: List[TrackedVehicle]
+        vehicles: List[Any]
     ) -> List[AccidentEvent]:
         """Check for accidents among tracked vehicles.
 
@@ -135,7 +135,8 @@ class AccidentDetector:
                 continue
 
             # Check if it's a traffic jam (multiple stopped vehicles)
-            if self._is_traffic_jam(vehicles, vehicle.lane):
+            # SAFETY OVERRIDE: If stopped for > 25s, it's an accident even in a jam
+            if self._is_traffic_jam(vehicles, vehicle.lane) and vehicle.stationary_duration < 25.0:
                 continue
 
             detected_vehicle_ids.add(vehicle.id)

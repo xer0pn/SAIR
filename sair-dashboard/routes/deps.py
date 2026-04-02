@@ -10,6 +10,13 @@ from typing import Dict, Optional, Any
 
 # Populated during lifespan startup in server.py
 db = None                           # core.database.Database instance
+
+def get_db():
+    """FastAPI dependency to get the global database instance."""
+    if db is None:
+        raise RuntimeError("Database not initialized")
+    return db
+
 frame_buffer: Dict[str, bytes] = {}  # camera_id -> latest JPEG frame
 frame_locks: Dict[str, threading.Lock] = {}  # camera_id -> lock
 detection_service = None            # engine.service.DetectionService instance

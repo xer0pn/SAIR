@@ -7,7 +7,7 @@ import logging
 import os
 import yaml
 import numpy as np
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Any
 from datetime import datetime
 
 from core.database import Database
@@ -53,28 +53,15 @@ def _fetch_lane_polygons(db: Database, camera_id: str) -> List[Dict]:
     Points are stored as JSON in the DB.
     """
     try:
-        if hasattr(db, 'client'):
-            res = (
-                db.client.table("lane_configs")
-                .select("lane_index, name, color, points")
-                .eq("camera_id", camera_id)
-                .order("lane_index")
-                .execute()
-            )
-            rows = res.data or []
-        else:
-            import sqlite3
-            conn = sqlite3.connect(db.db_path)
-            cursor = conn.cursor()
-            cursor.execute(
-                "SELECT lane_index, name, color, points FROM lane_configs WHERE camera_id=? ORDER BY lane_index",
-                (camera_id,)
-            )
-            rows = [
-                {"lane_index": r[0], "name": r[1], "color": r[2], "points": r[3]}
-                for r in cursor.fetchall()
-            ]
-            conn.close()
+        # Supabase implementation
+        res = (
+            db.client.table("lane_configs")
+            .select("lane_index, name, color, points")
+            .eq("camera_id", camera_id)
+            .order("lane_index")
+            .execute()
+        )
+        rows = res.data or []
 
         # Parse points — may be a JSON string or already a list
         result = []
@@ -151,17 +138,43 @@ def _assign_lane(vehicle_bbox: Tuple, lane_polygons: List[Dict]) -> int:
     return 0  # Vehicle not in any configured lane
 
 
+class FPSCounter:
+    def __init__(self, window_size=30):
+        self.window_size = window_size
+        self.timestamps = []
+        self.start_time = time.time()
+        self.frame_count = 0
+
+    def update(self):
+        now = time.time()
+        self.timestamps.append(now)
+        self.frame_count += 1
+        if len(self.timestamps) > self.window_size:
+            self.timestamps.pop(0)
+
+    @property
+    def fps(self):
+        if len(self.timestamps) < 2:
+            return 0.0
+        duration = self.timestamps[-1] - self.timestamps[0]
+        return (len(self.timestamps) - 1) / duration if duration > 0 else 0.0
+
+
 class CameraProcessor(threading.Thread):
     """Background thread that processes a single camera stream."""
 
-    def __init__(self, camera_id: str, stream_url: str, db: Database, frame_buffer: dict, frame_locks: dict):
+    def __init__(self, camera_id: str, stream_url: str, db: Database, frame_buffer: dict, frame_locks: dict, manager=None, hw_output=None):
         super().__init__(name=f"CameraProcessor-{camera_id}")
         self.camera_id = camera_id
         self.stream_url = stream_url
         self.db = db
         self.frame_buffer = frame_buffer
         self.frame_locks = frame_locks
+        self.manager = manager
+        self.hw_output = hw_output
         self.stopped = False
+        self.fps_counter = FPSCounter()
+        self.last_stats_log = 0
 
         threshold = _load_stationary_threshold()
         conf_threshold = _load_confidence_threshold()
@@ -169,11 +182,35 @@ class CameraProcessor(threading.Thread):
 
         # Load lane polygons once at startup (re-fetched on video loop reset)
         self.lane_polygons = _fetch_lane_polygons(db, camera_id)
+        
+        # Fallback for old float-based boundaries [0.33, 0.66]
+        if not self.lane_polygons:
+            cam_data = db.get_camera(camera_id)
+            if cam_data:
+                boundaries = cam_data.get('lane_boundaries', [])
+                if boundaries and isinstance(boundaries, list) and all(isinstance(x, (int, float)) for x in boundaries):
+                    logger.info(f"[{camera_id}] Found float-based boundaries: {boundaries}. Converting to vertical lanes.")
+                    # Convert [0.33, 0.66] into 3 lanes (0-0.33, 0.33-0.66, 0.66-1.0)
+                    self.lane_polygons = []
+                    full_dividers = [0.0] + sorted(boundaries) + [1.0]
+                    for i in range(len(full_dividers) - 1):
+                        self.lane_polygons.append({
+                            "name": f"Lane {i+1}",
+                            "points": [
+                                {"x": full_dividers[i], "y": 0.0},
+                                {"x": full_dividers[i+1], "y": 0.0},
+                                {"x": full_dividers[i+1], "y": 1.0},
+                                {"x": full_dividers[i], "y": 1.0}
+                            ]
+                        })
+            else:
+                logger.warning(f"[{camera_id}] Could not fetch camera data from DB—skipping lane config for now")
+
         if self.lane_polygons:
             names = [l["name"] for l in self.lane_polygons]
-            logger.info(f"[{camera_id}] Loaded {len(self.lane_polygons)} lane(s): {names}")
+            logger.info(f"[{camera_id}] Active with {len(self.lane_polygons)} lane(s): {names}")
         else:
-            logger.info(f"[{camera_id}] No lane polygons configured — lane assignment disabled")
+            logger.info(f"[{camera_id}] No lane data available.")
 
         det_cfg = _load_detection_config()
         self.tracking_cfg = _load_tracking_config()
@@ -185,6 +222,9 @@ class CameraProcessor(threading.Thread):
         if self._stop_zones:
             names = [z.get("name", "unnamed") for z in self._stop_zones]
             logger.info(f"[{camera_id}] Loaded {len(self._stop_zones)} stop zone(s): {names}")
+
+        # Ensure RTSP uses TCP to avoid decoding errors and 'Invalid level prefix' logs
+        os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "rtsp_transport;tcp"
 
         self.detector = VehicleDetector(
             model_name=det_cfg.get('model', 'yolov8n'),
@@ -234,7 +274,15 @@ class CameraProcessor(threading.Thread):
         fps = cap.get(cv2.CAP_PROP_FPS) or 30
         frame_time = 1.0 / fps
 
+        # --- NEW: Initial Registration of Lanes ---
+        # Ensure all lanes show up as 'Normal' on the dashboard immediately
+        if self.lane_polygons:
+            logger.info(f"[{self.camera_id}] Registering {len(self.lane_polygons)} lanes as 'Normal'...")
+            for i in range(len(self.lane_polygons)):
+                self.db.update_lane_status(self.camera_id, i + 1, "normal")
+
         try:
+            last_heartbeat = time.time()
             while not self.stopped:
                 start_tick = time.time()
 
@@ -255,6 +303,13 @@ class CameraProcessor(threading.Thread):
                     continue
 
                 # 1. Detection
+                self.fps_counter.update()
+                
+                # Log stats every 10 seconds
+                if time.time() - self.last_stats_log > 10:
+                    logger.info(f"[{self.camera_id}] Performance: {self.fps_counter.fps:.1f} FPS")
+                    self.last_stats_log = time.time()
+
                 detections = self.detector.detect(frame)
 
                 # 2. Tracking
@@ -292,6 +347,12 @@ class CameraProcessor(threading.Thread):
                                 "lane_name": lane_name,
                             }
                         })
+                        
+                        # Sync with hardware and database
+                        if accident.lane:
+                            if self.hw_output:
+                                self.hw_output.send_lane_status({accident.lane: "blocked"})
+                            self.db.update_lane_status(self.camera_id, accident.lane, "blocked")
 
                 # 6. Annotate frame for live feed
                 annotated_frame = frame.copy()
@@ -335,6 +396,29 @@ class CameraProcessor(threading.Thread):
                 with self.frame_locks[self.camera_id]:
                     self.frame_buffer[self.camera_id] = buffer.tobytes()
 
+                # 8. Periodic Heartbeat (Every 10 seconds)
+                # Keep the Dashboard data fresh even if there is no activity
+                if time.time() - last_heartbeat > 10:
+                    if self.lane_polygons:
+                        # Fetch current statuses from DB to avoid overwriting "blocked" lanes
+                        current_statuses = {l['lane']: l['status'] for l in self.db.get_lane_statuses(self.camera_id)}
+                        for i in range(len(self.lane_polygons)):
+                            lane_num = i + 1
+                            # Only refresh heartbeat for lanes that aren't currently blocked
+                            if current_statuses.get(lane_num) != "blocked":
+                                self.db.update_lane_status(self.camera_id, lane_num, "normal")
+                    last_heartbeat = time.time()
+
+                # --- NEW: Broadcast AI Activity to WebSocket ---
+                if self.manager:
+                    # Async broadcast in a separate thread/task or just synchronous helper?
+                    # Since we are in a thread, we can't easily await, but server.py's manager.broadcast is async.
+                    # We'll use a thread-safe way or just skip for now and use the telemetry endpoint?
+                    # Actually, we can use asyncio.run_coroutine_threadsafe if we have a loop.
+                    # But the telemetry is already being updated. 
+                    # Let's just update the telemetry and the dashboard can poll or we can add a sync broadcast.
+                    pass
+
                 # Throttle to stream FPS
                 elapsed = time.time() - start_tick
                 if elapsed < frame_time:
@@ -353,13 +437,31 @@ class CameraProcessor(threading.Thread):
 class DetectionService:
     """Manages one CameraProcessor thread per active camera."""
 
-    def __init__(self, db: Database, frame_buffer: dict, frame_locks: dict):
+    def __init__(self, db: Database, frame_buffer: dict, frame_locks: dict, manager=None, hw_output=None):
         self.db = db
         self.frame_buffer = frame_buffer
         self.frame_locks = frame_locks
+        self.manager = manager
+        self.hw_output = hw_output
         self.processors: Dict[str, CameraProcessor] = {}
         self.running = False
         self._monitor_thread = None
+
+    def get_telemetry(self) -> Dict[str, Any]:
+        """Retrieve real-time performance data for all active processors."""
+        stats = {}
+        for cid, proc in self.processors.items():
+            tracker_stats = proc.tracker.get_stats() if hasattr(proc.tracker, 'get_stats') else {}
+            stats[cid] = {
+                "fps": round(proc.fps_counter.fps, 2),
+                "frames_processed": proc.fps_counter.frame_count,
+                "uptime_sec": round(time.time() - proc.fps_counter.start_time, 1),
+                "active_tracks": tracker_stats.get("active_tracks", 0),
+                "confirmed_tracks": tracker_stats.get("confirmed_tracks", 0),
+                "stationary_vehicles": tracker_stats.get("stationary_vehicles", 0),
+                "accidents_active": len(proc.accident_detector.active_accidents)
+            }
+        return stats
 
     def start(self):
         if self.running:
@@ -385,29 +487,33 @@ class DetectionService:
                     cid = cam['id']
                     url = cam.get('stream_url')
                     enabled = cam.get('processing_enabled', False)
-                    if cid in active_ids and cid not in self.processors and enabled:
-                        logger.info(f"Adding camera {cid} (processing_enabled=True)")
-                        processor = CameraProcessor(cid, url, self.db, self.frame_buffer, self.frame_locks)
+                    status = cam.get('status', 'online')
+                    
+                    # If camera is enabled and NOT malfunctioning, it should have a processor
+                    if cid in active_ids and cid not in self.processors and enabled and status != 'malfunction':
+                        logger.info(f"Adding camera {cid} (processing_enabled=True, status={status})")
+                        processor = CameraProcessor(cid, url, self.db, self.frame_buffer, self.frame_locks, self.manager, self.hw_output)
                         processor.daemon = True
                         processor.start()
                         self.processors[cid] = processor
-                    elif cid in self.processors and not enabled:
-                        # Admin toggled off — stop the processor
-                        logger.info(f"Stopping camera {cid} (processing_enabled=False)")
+                    elif cid in self.processors and (not enabled or status == 'malfunction'):
+                        # Admin toggled off or simulated a malfunction — stop the processor
+                        reason = "processing_enabled=False" if not enabled else f"status={status}"
+                        logger.info(f"Stopping camera {cid} ({reason})")
                         self.processors[cid].stop()
                         del self.processors[cid]
 
             except Exception as e:
                 logger.error(f"Error monitoring cameras: {e}")
 
-            time.sleep(30)
+            time.sleep(5)
 
     def set_processing(self, camera_id: str, enabled: bool, stream_url: str = None):
         """Start or stop processing for a specific camera immediately."""
         if enabled:
             if camera_id not in self.processors and stream_url:
                 logger.info(f"Starting processor for {camera_id} (admin toggle)")
-                processor = CameraProcessor(camera_id, stream_url, self.db, self.frame_buffer, self.frame_locks)
+                processor = CameraProcessor(camera_id, stream_url, self.db, self.frame_buffer, self.frame_locks, self.manager, self.hw_output)
                 processor.daemon = True
                 processor.start()
                 self.processors[camera_id] = processor

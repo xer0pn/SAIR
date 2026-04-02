@@ -1,14 +1,13 @@
 """
 SAIR Dashboard API Server
 FastAPI server providing REST API and WebSocket for the React dashboard.
-Supports both SQLite (local) and Supabase (cloud) databases via config.
+Powered by Supabase database (cloud).
 """
 
 import asyncio
 import json
 import os
 import re
-import sqlite3
 import sys
 import threading
 import time
@@ -63,7 +62,6 @@ from routes.settings import router as settings_router
 # ==================== Configuration ====================
 
 CONFIG_PATH = os.path.join(PROJECT_ROOT, "config", "config.yaml")
-DATABASE_PATH = os.path.join(PROJECT_ROOT, "sair.db")
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "dist")
 
 # Load configuration
@@ -95,9 +93,7 @@ if VehicleDetectorClass:
         print(f"[Server] Warning: Error initializing VehicleDetector: {e}")
 
 # Get database config
-db_config = config.get("database", {"mode": "sqlite", "sqlite_path": DATABASE_PATH})
-if db_config.get("mode") == "sqlite" and not db_config.get("sqlite_path"):
-    db_config["sqlite_path"] = DATABASE_PATH
+db_config = config.get("database", {"mode": "supabase"})
 
 # Expand environment variables in Supabase config
 if db_config.get("mode") == "supabase":
@@ -371,7 +367,7 @@ async def lifespan(app: FastAPI):
     """Startup and shutdown events."""
     global health_check_task, db, hw_output, detection_service
 
-    db_mode = db_config.get("mode", "sqlite")
+    db_mode = db_config.get("mode", "supabase")
     print(f"[Server] Database mode: {db_mode}")
 
     hw_config = config.get("hardware", {"output_mode": "mock"})
@@ -396,7 +392,7 @@ async def lifespan(app: FastAPI):
     asyncio.create_task(manage_signal_cycles())
     print("[Server] Signal cycle management started")
 
-    detection_service = DetectionService(db, frame_buffer, frame_locks)
+    detection_service = DetectionService(db, frame_buffer, frame_locks, manager, hw_output)
     detection_service.start()
     route_deps.detection_service = detection_service
     print("[Server] Unified Detection Engine started")
@@ -416,6 +412,27 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="SAIR Dashboard API", lifespan=lifespan)
+
+
+@app.get("/api/system/telemetry")
+async def get_system_telemetry():
+    """Returns real-time performance data from the detection service."""
+    if not route_deps.detection_service:
+        return {"status": "inactive", "message": "Detection service not running"}
+
+    telemetry = route_deps.detection_service.get_telemetry()
+
+    # Add system-level info if possible (psutil is usually present in environment)
+    try:
+        import psutil
+        cpu = psutil.cpu_percent()
+        memory = psutil.virtual_memory().percent
+        telemetry["system"] = {"cpu_percent": cpu, "memory_percent": memory}
+    except:
+        pass
+
+    return telemetry
+
 
 # Register route modules
 app.include_router(cameras_router, prefix="/api")
@@ -693,11 +710,12 @@ if os.path.exists(STATIC_DIR):
 
 # ==================== Main ====================
 
+
 if __name__ == "__main__":
     print("\n" + "=" * 50)
     print("SAIR Dashboard API Server")
     print("=" * 50)
-    print(f"Database: {DATABASE_PATH}")
+    print(f"Database Mode: Supabase (Cloud)")
     print(f"Static files: {STATIC_DIR}")
     print("=" * 50 + "\n")
 

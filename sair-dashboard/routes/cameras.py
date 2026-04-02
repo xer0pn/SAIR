@@ -3,7 +3,6 @@ Camera-related API endpoints.
 """
 
 import json
-import sqlite3
 import urllib.request
 import urllib.error
 from datetime import datetime
@@ -65,12 +64,10 @@ class LaneConfigSave(BaseModel):
 
 
 def row_to_dict(row):
-    """Convert sqlite Row or dict to dictionary."""
+    """Convert database row to dictionary."""
     if row is None:
-        return None
-    if isinstance(row, dict):
-        return row
-    return dict(row)
+        return {}
+    return row if isinstance(row, dict) else dict(row)
 
 
 def validate_stream_url(url: str, timeout: int = 5):
@@ -246,6 +243,33 @@ async def check_camera_health_manual(camera_id: str):
     }
 
 
+@router.get("/cameras/{camera_id}/lane-statuses")
+async def get_camera_lane_statuses(camera_id: str, db=Depends(deps.get_db)):
+    """Get current status of all lanes for a camera."""
+    statuses = db.get_lane_statuses(camera_id)
+    return statuses
+
+
+@router.post("/cameras/{camera_id}/lanes/{lane_index}/status")
+async def update_camera_lane_status(
+    camera_id: str,
+    lane_index: int,
+    status: str,
+    db=Depends(deps.get_db),
+    user=Depends(verify_admin),
+):
+    """Manually update the status of a specific lane."""
+    # Hardware sync if bridge is available
+    if deps.hw_output:
+        deps.hw_output.send_lane_status({lane_index: status})
+    
+    success = db.update_lane_status(camera_id, lane_index, status)
+    if not success:
+        raise HTTPException(status_code=500, detail="Failed to update lane status")
+    
+    return {"status": "success", "camera_id": camera_id, "lane": lane_index, "new_status": status}
+
+
 @router.patch("/cameras/{camera_id}/processing", dependencies=[Depends(verify_token)])
 async def toggle_camera_processing(camera_id: str, body: ProcessingToggle):
     """Enable or disable detection processing for a camera (admin only)."""
@@ -271,65 +295,34 @@ async def toggle_camera_processing(camera_id: str, body: ProcessingToggle):
 @router.get("/cameras/{camera_id}/lanes")
 async def get_camera_lanes(camera_id: str):
     """Get saved lane configurations for a camera."""
-    if hasattr(deps.db, "client"):
-        res = (
-            deps.db.client.table("lane_configs")
-            .select("*")
-            .eq("camera_id", camera_id)
-            .order("lane_index")
-            .execute()
-        )
-        return res.data or []
-    else:
-        conn = sqlite3.connect(deps.db.db_path)
-        cursor = conn.cursor()
-        cursor.execute(
-            "SELECT lane_index, name, color, points FROM lane_configs WHERE camera_id=? ORDER BY lane_index",
-            (camera_id,),
-        )
-        rows = cursor.fetchall()
-        conn.close()
-        return [
-            {
-                "lane_index": r[0],
-                "name": r[1],
-                "color": r[2],
-                "points": json.loads(r[3]),
-            }
-            for r in rows
-        ]
+    res = (
+        deps.db.client.table("lane_configs")
+        .select("*")
+        .eq("camera_id", camera_id)
+        .order("lane_index")
+        .execute()
+    )
+    return res.data or []
 
 
 @router.post("/cameras/{camera_id}/lanes")
 async def save_camera_lanes(camera_id: str, body: LaneConfigSave):
     """Save lane polygon configurations for a camera (replaces existing)."""
-    if hasattr(deps.db, "client"):
-        deps.db.client.table("lane_configs").delete().eq(
-            "camera_id", camera_id
-        ).execute()
-        if body.lanes:
-            rows = [
-                {
-                    "camera_id": camera_id,
-                    "lane_index": l.lane_index,
-                    "name": l.name,
-                    "color": l.color,
-                    "points": l.points,
-                }
-                for l in body.lanes
-            ]
-            deps.db.client.table("lane_configs").insert(rows).execute()
-    else:
-        conn = sqlite3.connect(deps.db.db_path)
-        cursor = conn.cursor()
-        cursor.execute("DELETE FROM lane_configs WHERE camera_id=?", (camera_id,))
-        for lane in body.lanes:
-            cursor.execute(
-                "INSERT INTO lane_configs (camera_id, lane_index, name, color, points) VALUES (?,?,?,?,?)",
-                (camera_id, lane.lane_index, lane.name, lane.color, json.dumps(lane.points)),
-            )
-        conn.commit()
-        conn.close()
+    deps.db.client.table("lane_configs").delete().eq(
+        "camera_id", camera_id
+    ).execute()
+    if body.lanes:
+        rows = [
+            {
+                "camera_id": camera_id,
+                "lane_index": l.lane_index,
+                "name": l.name,
+                "color": l.color,
+                "points": l.points,
+            }
+            for l in body.lanes
+        ]
+        deps.db.client.table("lane_configs").insert(rows).execute()
     return {"status": "success", "saved": len(body.lanes)}
 
 

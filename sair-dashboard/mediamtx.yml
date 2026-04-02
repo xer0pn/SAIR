@@ -23,21 +23,9 @@ paths:
     runOnDemandRestart: yes
     runOnDemandCloseAfter: 10s
 
-  camera4:
-    source: publisher
-    runOnDemand: ffmpeg -re -stream_loop -1 -i "/Users/samibadrani/Library/Mobile Documents/iCloud~md~obsidian/Documents/MemoryCloud/memory/academic/semester_7_fall_2025/graduation_project/sair_project/tests/test_videos/car4.mp4" -vf scale=640:360 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/camera4
-    runOnDemandRestart: yes
-    runOnDemandCloseAfter: 10s
-
   camera6:
     source: publisher
     runOnDemand: ffmpeg -re -stream_loop -1 -i "/Users/samibadrani/Library/Mobile Documents/iCloud~md~obsidian/Documents/MemoryCloud/memory/academic/semester_7_fall_2025/graduation_project/sair_project/tests/test_videos/cars6.mp4" -vf scale=640:360 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/camera6
-    runOnDemandRestart: yes
-    runOnDemandCloseAfter: 10s
-
-  cam_accident:
-    source: publisher
-    runOnDemand: ffmpeg -re -stream_loop -1 -i "/Users/samibadrani/Library/Mobile Documents/iCloud~md~obsidian/Documents/MemoryCloud/memory/academic/semester_7_fall_2025/graduation_project/sair_project/tests/test_videos/Accident.mp4" -vf scale=640:360 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/cam_accident
     runOnDemandRestart: yes
     runOnDemandCloseAfter: 10s
 
@@ -53,18 +41,6 @@ paths:
     runOnDemandRestart: yes
     runOnDemandCloseAfter: 10s
 
-  cam_car_normal:
-    source: publisher
-    runOnDemand: ffmpeg -re -stream_loop -1 -i "/Users/samibadrani/Library/Mobile Documents/iCloud~md~obsidian/Documents/MemoryCloud/memory/academic/semester_7_fall_2025/graduation_project/sair_project/tests/test_videos/Car Normal.mp4" -vf scale=640:360 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/cam_car_normal
-    runOnDemandRestart: yes
-    runOnDemandCloseAfter: 10s
-
-  cam_car_stop:
-    source: publisher
-    runOnDemand: ffmpeg -re -stream_loop -1 -i "/Users/samibadrani/Library/Mobile Documents/iCloud~md~obsidian/Documents/MemoryCloud/memory/academic/semester_7_fall_2025/graduation_project/sair_project/tests/test_videos/Car Stop.mp4" -vf scale=640:360 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/cam_car_stop
-    runOnDemandRestart: yes
-    runOnDemandCloseAfter: 10s
-
   cam_car_stop_v2:
     source: publisher
     runOnDemand: ffmpeg -re -stream_loop -1 -i "/Users/samibadrani/Library/Mobile Documents/iCloud~md~obsidian/Documents/MemoryCloud/memory/academic/semester_7_fall_2025/graduation_project/sair_project/tests/test_videos/Car_Stop_v2.mp4" -vf scale=640:360 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/cam_car_stop_v2
@@ -74,17 +50,5 @@ paths:
   cam_sudden_stop:
     source: publisher
     runOnDemand: ffmpeg -re -stream_loop -1 -i "/Users/samibadrani/Library/Mobile Documents/iCloud~md~obsidian/Documents/MemoryCloud/memory/academic/semester_7_fall_2025/graduation_project/sair_project/tests/test_videos/Cars_Normal_&_Sudden stop.mp4" -vf scale=640:360 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/cam_sudden_stop
-    runOnDemandRestart: yes
-    runOnDemandCloseAfter: 10s
-
-  cam_normal:
-    source: publisher
-    runOnDemand: ffmpeg -re -stream_loop -1 -i "/Users/samibadrani/Library/Mobile Documents/iCloud~md~obsidian/Documents/MemoryCloud/memory/academic/semester_7_fall_2025/graduation_project/sair_project/tests/test_videos/Normal.mp4" -vf scale=640:360 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/cam_normal
-    runOnDemandRestart: yes
-    runOnDemandCloseAfter: 10s
-
-  cam_stop:
-    source: publisher
-    runOnDemand: ffmpeg -re -stream_loop -1 -i "/Users/samibadrani/Library/Mobile Documents/iCloud~md~obsidian/Documents/MemoryCloud/memory/academic/semester_7_fall_2025/graduation_project/sair_project/tests/test_videos/Stop.mp4" -vf scale=640:360 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/cam_stop
     runOnDemandRestart: yes
     runOnDemandCloseAfter: 10s

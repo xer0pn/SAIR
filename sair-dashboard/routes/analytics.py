@@ -13,12 +13,10 @@ router = APIRouter()
 
 
 def row_to_dict(row):
-    """Convert sqlite Row or dict to dictionary."""
+    """Convert database row to dictionary."""
     if row is None:
-        return None
-    if isinstance(row, dict):
-        return row
-    return dict(row)
+        return {}
+    return row if isinstance(row, dict) else dict(row)
 
 
 @router.get("/analytics")

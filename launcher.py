@@ -5,6 +5,9 @@ import threading
 import time
 import webbrowser
 import platform
+import requests
+import csv
+from datetime import datetime
 
 # Configuration
 DASHBOARD_DIR = "sair-dashboard"
@@ -12,6 +15,7 @@ MODELS_DIR = "models"
 REQS_FILE = "requirements.txt"
 MEDIAMTX_CONFIG = os.path.join(DASHBOARD_DIR, "mediamtx.yml")
 BACKEND_PORT = 8081
+SYSTEM_TELEMETRY_URL = f"http://localhost:{BACKEND_PORT}/api/system/telemetry"
 
 def print_banner():
     print("\n" + "=" * 60)
@@ -102,8 +106,9 @@ def check_dependencies():
     print("✅ Dependencies verified.")
     return True
 
-def run_process(command, name, cwd=None):
-    print(f"📡 Starting {name}...")
+def run_process(command, name, cwd=None, silent=False):
+    if not silent:
+        print(f"📡 Starting {name}...")
     try:
         process = subprocess.Popen(
             command,
@@ -113,12 +118,69 @@ def run_process(command, name, cwd=None):
             text=True,
             bufsize=1
         )
-        for line in iter(process.stdout.readline, ""):
-            print(f"[{name}] {line.strip()}")
+        if not silent:
+            for line in iter(process.stdout.readline, ""):
+                print(f"[{name}] {line.strip()}")
     except Exception as e:
-        print(f"❌ Error in {name}: {e}")
+        if not silent:
+            print(f"❌ Error in {name}: {e}")
+
+def show_benchmark(log_file=None):
+    """Live-updating performance table in the console."""
+    print("\n" + "=" * 60)
+    print("📊  SAIR PERFORMANCE AUDIT (5-Camera Load)")
+    print("=" * 60)
+    print(f"{'Camera ID':<15} | {'FPS':<8} | {'Uptime':<10} | {'Status'}")
+    print("-" * 60)
+    
+    if log_file:
+        with open(log_file, 'w', newline='') as f:
+            writer = csv.writer(f)
+            writer.writerow(['timestamp', 'camera_id', 'fps', 'uptime'])
+
+    try:
+        while True:
+            try:
+                response = requests.get(SYSTEM_TELEMETRY_URL, timeout=1)
+                if response.status_code == 200:
+                    data = response.json()
+                    
+                    # Clear lines based on number of active cameras + header
+                    active_cams = [cid for cid in data.keys() if cid != "system"]
+                    
+                    # Move cursor up to overwrite the table
+                    if active_cams:
+                        sys.stdout.write(f"\033[{len(active_cams) + 1}A")
+                    
+                    for cid in active_cams:
+                        stats = data[cid]
+                        fps = stats.get('fps', 0)
+                        uptime = stats.get('uptime_sec', 0)
+                        status = "✅ ACTIVE" if fps > 5 else "⚠️ LOW FPS"
+                        print(f"{cid:<15} | {fps:<8.1f} | {uptime:<8.0f}s | {status}")
+                        
+                        if log_file:
+                            with open(log_file, 'a', newline='') as f:
+                                writer = csv.writer(f)
+                                writer.writerow([datetime.now().isoformat(), cid, fps, uptime])
+                    
+                    if "system" in data:
+                        sys_info = data["system"]
+                        print(f"\n[SYSTEM] CPU: {sys_info['cpu_percent']}% | RAM: {sys_info['memory_percent']}%")
+                        sys.stdout.write("\033[2A") # Move back up for system line
+                
+            except requests.exceptions.RequestException:
+                pass # Backend not ready yet
+            time.sleep(2)
+    except KeyboardInterrupt:
+        print("\n🛑 Benchmarking stopped.")
 
 def main():
+    import argparse
+    parser = argparse.ArgumentParser(description="SAIR System Launcher")
+    parser.add_argument("--benchmark", action="store_true", help="Run in benchmark mode with performance intel")
+    args = parser.parse_args()
+    
     print_banner()
     generate_mediamtx_config()
 
@@ -128,10 +190,9 @@ def main():
         return
 
     print("\n[2/4] Starting MediaMTX (RTSP Server)...")
-    # Note: MediaMTX must be in PATH or in the dashboard folder
     mtx_thread = threading.Thread(
         target=run_process,
-        args=(["mediamtx", "mediamtx.yml"], "MediaMTX", DASHBOARD_DIR),
+        args=(["mediamtx", "mediamtx.yml"], "MediaMTX", DASHBOARD_DIR, False),
         daemon=True
     )
     mtx_thread.start()
@@ -141,14 +202,21 @@ def main():
     print("\n[3/4] Starting SAIR Backend & AI Engine...")
     backend_thread = threading.Thread(
         target=run_process,
-        args=([sys.executable, "server.py"], "Backend", DASHBOARD_DIR),
+        args=([sys.executable, "server.py"], "Backend", DASHBOARD_DIR, False),
         daemon=True
     )
     backend_thread.start()
 
-    print(f"\n[4/4] Launching Dashboard in browser...")
-    time.sleep(3) # Wait for backend to be ready
-    webbrowser.open(f"http://localhost:{BACKEND_PORT}")
+    if not args.benchmark:
+        print(f"\n[4/4] Launching Dashboard in browser...")
+        time.sleep(3) # Wait for backend to be ready
+        webbrowser.open(f"http://localhost:{BACKEND_PORT}")
+    else:
+        print("\n[4/4] Running in BENCHMARK MODE (Intel Active)...")
+        time.sleep(5)
+        # Log results to CSV
+        log_file = f"performance_audit_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+        show_benchmark(log_file)
 
     print("\n" + "=" * 60)
     print("✨ SAIR is now running!")

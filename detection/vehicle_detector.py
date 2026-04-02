@@ -102,48 +102,46 @@ class VehicleDetector:
         """True when the loaded model produces segmentation masks."""
         return self.model_name.endswith('-seg')
 
-    def detect(self, frame: np.ndarray) -> List[Detection]:
+    def detect(self, frame: np.ndarray, tracker: Optional[str] = None, **kwargs) -> List[Detection]:
         """Detect vehicles in a frame.
 
         Args:
             frame: BGR image as numpy array (from OpenCV)
+            tracker: Optional tracker config name (None, "bytetrack.yaml", "botsort.yaml")
+            **kwargs: Additional arguments for inference (e.g. iou, conf, persist)
 
         Returns:
             List of Detection objects for vehicles found.
-            If a segmentation model is loaded, each Detection also carries
-            a per-pixel binary mask aligned to the frame dimensions.
         """
         if self.model is None:
             return []
 
         detections = []
-        frame_h, frame_w = frame.shape[:2]
+        
+        # Use provided tracker or instance default
+        active_tracker = tracker or self.tracker_type
+
+        # Merge our defaults with provided kwargs
+        inference_args = {
+            "conf": self.confidence_threshold,
+            "iou": 0.15,
+            "verbose": False
+        }
+        inference_args.update(kwargs)
 
         try:
-            # Run inference (detect or track)
-            if self.tracker_type:
-                # Use native tracking
+            # Run inference
+            if active_tracker:
+                # Use native YOLOv8 tracking
                 results = self.model.track(
                     frame,
-                    persist=True,
-                    tracker=self.tracker_type,
-                    verbose=False,
-                    conf=self.confidence_threshold,
-                    iou=0.15  # NMS IoU=0.15 — aggressive suppression for fixed overhead cam. See docs/NMS_IoU_RATIONALE.md
+                    persist=inference_args.get("persist", True),
+                    tracker=active_tracker,
+                    **inference_args
                 )
             else:
                 # Standard detection
-                results = self.model(frame, verbose=False, iou=0.15)  # NMS IoU=0.15 — see docs/NMS_IoU_RATIONALE.md
-
-            # DEBUG
-            # print(f"Tracker: {self.tracker_type}, Results: {len(results)}")
-            # if len(results) > 0 and results[0].boxes is not None:
-            #    if len(results[0].boxes) > 0:
-            #         print(f"DEBUG: Found {len(results[0].boxes)} boxes with tracker {self.tracker_type}")
-            #         # Print first box class to debug filtering
-            #         print(f"DEBUG: First box class: {results[0].boxes.cls[0].item()}, Conf: {results[0].boxes.conf[0].item()}")
-            # else:
-            #    pass # print("No boxes.")
+                results = self.model(frame, **inference_args)
 
             # Process results
             for result in results:
@@ -151,40 +149,19 @@ class VehicleDetector:
                 if boxes is None:
                     continue
 
-                # Segmentation masks (None for standard bbox models)
-                seg_masks = result.masks
-
                 for i in range(len(boxes)):
-                    # Get class ID
                     class_id = int(boxes.cls[i].item())
-
-                    # Only keep vehicle classes
                     if class_id not in self.VEHICLE_CLASSES:
                         continue
 
-                    # Get confidence
                     confidence = float(boxes.conf[i].item())
                     if confidence < self.confidence_threshold:
                         continue
 
-                    # Get bbox
+                    # Get bbox (x1, y1, x2, y2)
                     x1, y1, x2, y2 = map(int, boxes.xyxy[i].tolist())
                     
-                    # Get mask if available
-                    mask = None
-                    if seg_masks is not None:
-                        # Identify strict constraints or scaling if needed
-                        # Ultralytics masks.data is usually (N, H, W)
-                        # We need to extract the i-th mask and likely resize it to original image size
-                        # or use the utility method to extract it properly.
-                        # For simplicity/speed in demo, we might rely on result.masks.data[i]
-                        # but check if it aligns with image size.
-                        # Actually 'result.masks.xy' gives segments. 'result.masks.data' gives bitmaps.
-                        # Simpler: convert current mask to binary numpy.
-                        # Note: masks might be lower res.
-                        pass # Keeping mask handling lightweight for now
-                        
-                    # Get Tracker ID (if available)
+                    # Native tracker ID
                     tid = None
                     if boxes.id is not None:
                         tid = int(boxes.id[i].item())
@@ -194,7 +171,6 @@ class VehicleDetector:
                         confidence=confidence,
                         class_id=class_id,
                         class_name=self.VEHICLE_CLASSES[class_id],
-                        mask=mask,
                         tracker_id=tid
                     ))
 

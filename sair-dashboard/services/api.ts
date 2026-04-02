@@ -103,6 +103,22 @@ export interface Analytics {
     aiAccuracy: number;
 }
 
+export interface SystemTelemetry {
+    [cameraId: string]: {
+        fps: number;
+        frames_processed: number;
+        uptime_sec: number;
+        active_tracks: number;
+        confirmed_tracks: number;
+        stationary_vehicles: number;
+        accidents_active: number;
+    } | any;
+    system?: {
+        cpu_percent: number;
+        memory_percent: number;
+    };
+}
+
 // ==================== API Functions ====================
 
 // Cameras
@@ -207,6 +223,30 @@ export function getCameraSnapshotUrl(cameraId: string): string {
     return `${API_BASE}/cameras/${cameraId}/snapshot`;
 }
 
+export interface LaneStatus {
+    id: number;
+    camera_id: string;
+    lane: number;
+    status: 'normal' | 'blocked' | 'slow';
+    blocked_since: string | null;
+    updated_at: string;
+}
+
+export async function getLaneStatuses(cameraId: string): Promise<LaneStatus[]> {
+    const res = await request(`${API_BASE}/cameras/${cameraId}/lane-statuses`);
+    if (!res.ok) throw new Error('Failed to fetch lane statuses');
+    return res.json();
+}
+
+export async function updateLaneStatus(cameraId: string, lane: number, status: string): Promise<{ status: string }> {
+    const res = await request(`${API_BASE}/cameras/${cameraId}/lanes/${lane}/status`, {
+        method: 'POST',
+        body: JSON.stringify({ status }),
+    });
+    if (!res.ok) throw new Error('Failed to update lane status');
+    return res.json();
+}
+
 // Incidents
 export interface IncidentFilters {
     limit?: number;
@@ -297,6 +337,12 @@ export async function getStatus(): Promise<Record<string, unknown>> {
 export async function healthCheck(): Promise<{ status: string; timestamp: string }> {
     const res = await request('/health');
     if (!res.ok) throw new Error('Health check failed');
+    return res.json();
+}
+
+export async function getSystemTelemetry(): Promise<SystemTelemetry> {
+    const res = await request(`${API_BASE}/system/telemetry`);
+    if (!res.ok) throw new Error('Failed to fetch system telemetry');
     return res.json();
 }
 
