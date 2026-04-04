@@ -16,13 +16,14 @@ router = APIRouter()
 
 # ==================== Pydantic Models ====================
 
-
 class SignalCreate(BaseModel):
     id: str
     name: str
     location: str
     latitude: float
     longitude: float
+    camera_id: Optional[str] = None
+    lane_index: Optional[int] = None
     esp32_url: Optional[str] = None
     green_duration: int = 30
     yellow_duration: int = 5
@@ -37,6 +38,8 @@ class SignalUpdate(BaseModel):
     longitude: Optional[float] = None
     status: Optional[str] = None
     mode: Optional[str] = None
+    camera_id: Optional[str] = None
+    lane_index: Optional[int] = None
     esp32_url: Optional[str] = None
     green_duration: Optional[int] = None
     yellow_duration: Optional[int] = None

@@ -161,6 +161,18 @@ class ConnectionManager:
             # Fallback if no loop is available in this thread
             pass
 
+    async def broadcast_hardware_event(self, action: str, data: Dict[str, Any]):
+        """Broadcasts a physical hardware event for the 'System Intel' layer."""
+        event = {
+            "type": "hardware_event",
+            "data": {
+                "action": action,
+                "timestamp": datetime.now().isoformat(),
+                **data
+            }
+        }
+        await self.broadcast(event)
+
 
 manager = ConnectionManager()
 
@@ -783,6 +795,30 @@ async def simulate_incident(camera_id: str = "CAM-CAMERA1", type: str = "acciden
         "data": incident_data
     })
     return {"status": "simulated", "data": incident_data}
+
+@app.get("/api/test/stimulate")
+async def stimulate_hardware(camera_id: str = "CAM-CAMERA1", lane: int = 1):
+    """
+    Trigger a manual 'High Speed Sync' for the demonstration.
+    This simulates an accident and pushes a pulse to both the hardware and the Intel Dashboard.
+    """
+    if hw_output:
+        # 1. Push to Physical Hardware (Mock or ESP32)
+        hw_output.send_status({
+            "accident": True,
+            "lane": lane,
+            "confidence": 0.99,
+            "timestamp": datetime.now().isoformat()
+        })
+    
+    # 2. Push to 'System Intel' Dashboard pulse
+    await manager.broadcast_hardware_event("push_accident", {
+        "camera_id": camera_id,
+        "lane": lane,
+        "mode": "MANUAL_STIMULATION"
+    })
+    
+    return {"status": "stimulated", "camera_id": camera_id, "lane": lane}
 
 @app.get("/api/test/reset_lanes")
 async def reset_lanes(camera_id: str = "CAM-CAMERA1"):

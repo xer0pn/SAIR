@@ -388,7 +388,18 @@ class CameraProcessor(threading.Thread):
                             # Fallback to direct DB log if API fails
                             self.db.log_incident(incident_data)
                         
-                        # Hardware sync...
+                        # 5.b Hardware sync (OLED + Signals)
+                        if self.hw_output:
+                            try:
+                                # Send accident status to update OLED display and Signal LEDs
+                                self.hw_output.send_status({
+                                    "accident": True,
+                                    "lane": accident.lane,
+                                    "confidence": accident.confidence,
+                                    "timestamp": accident.timestamp
+                                })
+                            except Exception as e:
+                                logger.error(f"[{self.camera_id}] Hardware sync failed: {e}")
 
                 # 6. Annotate frame for live feed
                 annotated_frame = frame.copy()
@@ -461,6 +472,13 @@ class CameraProcessor(threading.Thread):
                                     except Exception:
                                         self.db.update_lane_status(self.camera_id, lane_num, "blocked")
                                 
+                        # 8.b Hardware sync (Periodic OLED refresh)
+                        if self.hw_output and self.lane_polygons:
+                            try:
+                                current_lane_statuses = {l['lane']: l['status'] for l in self.db.get_lane_statuses(self.camera_id)}
+                                self.hw_output.send_lane_status(current_lane_statuses)
+                            except Exception as e:
+                                logger.error(f"[{self.camera_id}] Periodic hardware refresh failed: {e}")
                     last_heartbeat = time.time()
 
                 # --- NEW: Broadcast AI Activity to WebSocket ---

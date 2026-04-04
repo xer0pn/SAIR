@@ -7,21 +7,44 @@ api: yes
 apiAddress: :9997
 
 paths:
-  # Camera 1: Automated simulation using test video
+  # Camera 1: Main simulation
   camera1:
     source: publisher
     runOnDemand: ffmpeg -re -stream_loop -1 -i "/app/tests/test_videos/cars1.mp4" -vf scale=854:480 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/camera1
     runOnDemandRestart: yes
     runOnDemandCloseAfter: 10s
 
-  # Templates for other cameras to be published via API or external processes
+  # Camera 2: Busy Highway simulation
   camera2:
     source: publisher
+    runOnDemand: ffmpeg -re -stream_loop -1 -i "/app/tests/test_videos/cars2.mp4" -vf scale=854:480 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/camera2
+    runOnDemandRestart: yes
+    runOnDemandCloseAfter: 10s
+
+  # Camera 3: Intersection simulation
   camera3:
     source: publisher
+    runOnDemand: ffmpeg -re -stream_loop -1 -i "/app/tests/test_videos/cars3.mp4" -vf scale=854:480 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/camera3
+    runOnDemandRestart: yes
+    runOnDemandCloseAfter: 10s
+
+  # Camera 4: Accident simulation (Normal & Sudden stop)
   camera4:
     source: publisher
+    runOnDemand: ffmpeg -re -stream_loop -1 -i "/app/tests/test_videos/Cars_Normal_&_Sudden stop.mp4" -vf scale=854:480 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/camera4
+    runOnDemandRestart: yes
+    runOnDemandCloseAfter: 10s
+
+  # Camera 5: Car Stop v2
   camera5:
     source: publisher
+    runOnDemand: ffmpeg -re -stream_loop -1 -i "/app/tests/test_videos/Car_Stop_v2.mp4" -vf scale=854:480 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/camera5
+    runOnDemandRestart: yes
+    runOnDemandCloseAfter: 10s
+
+  # Camera 6: Generic traffic
   camera6:
     source: publisher
+    runOnDemand: ffmpeg -re -stream_loop -1 -i "/app/tests/test_videos/cars6.mp4" -vf scale=854:480 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/camera6
+    runOnDemandRestart: yes
+    runOnDemandCloseAfter: 10s

@@ -480,6 +480,11 @@
                     const color = msg.data.status === 'normal' ? 'var(--accent-green)' : 'var(--accent-red)';
                     addIntel(`INTEL: ${msg.data.camera_id} Lane ${msg.data.lane} is now ${msg.data.status.toUpperCase()}`, color);
                     addLog(`INTEL: lane_status(id=${msg.data.camera_id}, lane=${msg.data.lane}, status=${msg.data.status})`);
+                } else if (msg.type === 'hardware_event') {
+                    const pulseIcon = '<i data-lucide="zap" size="14" style="margin-right: 4px; vertical-align: middle;"></i>';
+                    addIntel(`${pulseIcon} HARDWARE PULSE: ${msg.event_type.toUpperCase()} -> ${JSON.stringify(msg.data)}`, 'var(--accent-blue)');
+                    addLog(`HARDWARE: sync_pulse(type=${msg.event_type}, payload=${JSON.stringify(msg.data)})`);
+                    lucide.createIcons();
                 }
             };
 
