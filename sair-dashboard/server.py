@@ -18,7 +18,8 @@ from typing import Any, Dict, Optional, Set, Union
 import cv2
 import yaml
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 import uvicorn
@@ -33,6 +34,7 @@ sys.path.insert(0, PROJECT_ROOT)
 
 # Import database abstraction
 from core.database import create_database, Database
+from core.utils import resolve_rtsp_url
 from core.hardware_output import create_hardware_output, HardwareOutput
 from core.auth import verify_token, verify_admin
 
@@ -131,10 +133,8 @@ class ConnectionManager:
         print(f"[WebSocket] Client disconnected. Total: {len(self.active_connections)}")
 
     async def broadcast(self, message: Dict[str, Any]):
-        """Send message to all connected clients."""
         if not self.active_connections:
             return
-
         data = json.dumps(message)
         disconnected = set()
 
@@ -145,6 +145,21 @@ class ConnectionManager:
                 disconnected.add(connection)
 
         self.active_connections -= disconnected
+
+    def broadcast_sync(self, message: Dict[str, Any]):
+        """Synchronous wrapper for broadcasting from non-async threads."""
+        import asyncio
+        if not self.active_connections:
+            return
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                loop.create_task(self.broadcast(message))
+            else:
+                asyncio.run(self.broadcast(message))
+        except Exception:
+            # Fallback if no loop is available in this thread
+            pass
 
 
 manager = ConnectionManager()
@@ -384,6 +399,7 @@ async def lifespan(app: FastAPI):
     route_deps.frame_buffer = frame_buffer
     route_deps.frame_locks = frame_locks
     route_deps.manager = manager
+    route_deps.hw_output = hw_output
 
     # Start background tasks
     health_check_task = asyncio.create_task(check_camera_health())
@@ -412,6 +428,44 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="SAIR Dashboard API", lifespan=lifespan)
+
+# Enable CORS for all origins (required for standalone HTML/file dashboard)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+@app.middleware("http")
+async def broadcast_api_traffic(request: Request, call_next):
+    """Broadcasts metadata of incoming API requests to the ConnectionManager."""
+    start_time = time.time()
+    
+    # Process the request
+    response = await call_next(request)
+    
+    # We only care about /api/ traffic for the intel layer
+    if request.url.path.startswith("/api/"):
+        process_time = (time.time() - start_time) * 1000
+        
+        # Create traffic metadata
+        traffic_data = {
+            "type": "api_traffic",
+            "data": {
+                "method": request.method,
+                "path": request.url.path,
+                "status": response.status_code,
+                "duration_ms": round(process_time, 2),
+                "timestamp": datetime.now().isoformat()
+            }
+        }
+        
+        # Broadcast to all connected WebSocket clients (like our Intel Dashboard)
+        asyncio.create_task(manager.broadcast(traffic_data))
+        
+    return response
 
 
 @app.get("/api/system/telemetry")
@@ -454,14 +508,15 @@ def generate_camera_stream_sync(stream_url: str, enable_detection: bool = True):
     if not stream_url:
         return
 
-    cap = cv2.VideoCapture(stream_url)
+    resolved_url = resolve_rtsp_url(stream_url)
+    cap = cv2.VideoCapture(resolved_url)
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 
     if not cap.isOpened():
-        print(f"[Stream] Failed to open: {stream_url}")
+        print(f"[Stream] Failed to open: {resolved_url}")
         return
 
-    print(f"[Stream] Opened stream: {stream_url}")
+    print(f"[Stream] Opened stream: {resolved_url}")
 
     use_ai = enable_detection and vehicle_detector is not None
     if use_ai:
@@ -710,6 +765,33 @@ if os.path.exists(STATIC_DIR):
 
 # ==================== Main ====================
 
+
+@app.get("/api/test/simulate_incident")
+async def simulate_incident(camera_id: str = "CAM-CAMERA1", type: str = "accident"):
+    """Internal test route to force an incident broadcast to the Intel Dashboard."""
+    incident_data = {
+        "id": "SIM-" + str(int(time.time())),
+        "camera_id": camera_id,
+        "incident_type": type,
+        "severity": "high",
+        "timestamp": datetime.now().isoformat(),
+        "status": "active",
+        "metadata": {"simulation": True, "note": "Manual Stress Test"}
+    }
+    await manager.broadcast({
+        "type": "incident_created",
+        "data": incident_data
+    })
+    return {"status": "simulated", "data": incident_data}
+
+@app.get("/api/test/reset_lanes")
+async def reset_lanes(camera_id: str = "CAM-CAMERA1"):
+    """Internal test route to clear all lanes for a camera."""
+    await manager.broadcast({
+        "type": "lane_status_changed",
+        "data": {"camera_id": camera_id, "lane": "ALL", "status": "normal"}
+    })
+    return {"status": "lanes_reset", "camera_id": camera_id}
 
 if __name__ == "__main__":
     print("\n" + "=" * 50)

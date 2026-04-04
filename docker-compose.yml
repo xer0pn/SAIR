@@ -1,0 +1,46 @@
+version: '3.8'
+
+services:
+  mediamtx:
+    build:
+      context: .
+      dockerfile: docker/mediamtx.Dockerfile
+    container_name: sair-mediamtx
+    ports:
+      - "8554:8554"  # RTSP
+      - "9997:9997"  # API
+      - "8888:8888"  # HLS
+      - "8889:8889"  # WebRTC
+    volumes:
+      - ./docker/mediamtx.yml:/mediamtx.yml
+      - .:/app
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9997/v3/paths/list || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  sair-backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: sair-backend
+    ports:
+      - "8081:8081"
+    env_file:
+      - .env
+    environment:
+      - RTSP_HOST=mediamtx
+      - RTSP_PORT=8554
+      - DATABASE_MODE=supabase
+#    volumes:
+#      - .:/app
+#      - /app/sair-dashboard/node_modules
+    depends_on:
+      - mediamtx
+    restart: unless-stopped
+
+networks:
+  default:
+    name: sair-network

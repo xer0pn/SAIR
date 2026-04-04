@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SAIR | Intelligence Dashboard</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet">
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        :root {
+            --bg-color: #05070a;
+            --card-bg: rgba(13, 17, 23, 0.7);
+            --card-border: rgba(255, 255, 255, 0.1);
+            --accent-blue: #00d2ff;
+            --accent-green: #00ffaa;
+            --accent-red: #ff4d4d;
+            --text-primary: #f0f6fc;
+            --text-secondary: #8b949e;
+            --sidebar-width: 280px;
+            --glass-bg: rgba(255, 255, 255, 0.03);
+            --glass-blur: 16px;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Outfit', sans-serif;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            color: var(--text-primary);
+            overflow: hidden;
+            height: 100vh;
+            display: flex;
+        }
+
+        /* --- Sidebar & Layout --- */
+        .sidebar {
+            width: var(--sidebar-width);
+            background: rgba(1, 4, 9, 0.8);
+            border-right: 1px solid var(--card-border);
+            display: flex;
+            flex-direction: column;
+            padding: 24px;
+            backdrop-filter: blur(var(--glass-blur));
+            z-index: 100;
+        }
+
+        .nav-item {
+            padding: 12px;
+            border-radius: 8px;
+            color: var(--text-secondary);
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            cursor: pointer;
+            transition: all 0.2s;
+            margin-bottom: 4px;
+        }
+
+        .nav-item:hover {
+            background: rgba(255, 255, 255, 0.05);
+            color: white;
+        }
+
+        .nav-item.active {
+            background: rgba(0, 210, 255, 0.1);
+            color: var(--accent-blue);
+            border: 1px solid rgba(0, 210, 255, 0.2);
+        }
+
+        .main-content {
+            flex: 1;
+            padding: 32px;
+            overflow-y: auto;
+            position: relative;
+        }
+
+        .view-section {
+            display: none;
+            animation: fadeIn 0.4s ease-out;
+        }
+
+        .view-section.active {
+            display: block;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        /* --- Grid & Cards --- */
+        .dashboard-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+            gap: 24px;
+            margin-bottom: 32px;
+        }
+
+        .card {
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            border-radius: 16px;
+            padding: 24px;
+            backdrop-filter: blur(var(--glass-blur));
+        }
+
+        .status-badge {
+            padding: 4px 10px;
+            border-radius: 100px;
+            font-size: 11px;
+            font-weight: 600;
+            text-transform: uppercase;
+        }
+
+        .status-online { background: rgba(0, 255, 170, 0.1); color: var(--accent-green); border: 1px solid rgba(0, 255, 170, 0.2); }
+        .status-error { background: rgba(255, 77, 77, 0.1); color: var(--accent-red); border: 1px solid rgba(255, 77, 77, 0.2); }
+
+        /* --- Traffic Feed (API Audit) --- */
+        .traffic-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 13px;
+        }
+
+        .traffic-table th {
+            text-align: left;
+            color: var(--text-secondary);
+            padding: 12px 16px;
+            border-bottom: 1px solid var(--card-border);
+            font-weight: 600;
+            text-transform: uppercase;
+            font-size: 11px;
+        }
+
+        .traffic-table td {
+            padding: 12px 16px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+            color: var(--text-primary);
+        }
+
+        .method-badge {
+            font-size: 10px;
+            font-weight: 800;
+            padding: 2px 6px;
+            border-radius: 4px;
+            background: #333;
+        }
+
+        .method-GET { color: #61affe; background: rgba(97, 175, 254, 0.1); }
+        .method-POST { color: #49cc90; background: rgba(73, 204, 144, 0.1); }
+        .method-DELETE { color: #f93e3e; background: rgba(249, 62, 62, 0.1); }
+
+        /* --- HUD Elements --- */
+        #connection-banner {
+            position: fixed;
+            top: 24px;
+            right: 24px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 12px 20px;
+            background: rgba(13, 17, 23, 0.9);
+            border: 1px solid var(--card-border);
+            border-radius: 12px;
+            font-size: 13px;
+            backdrop-filter: blur(12px);
+            z-index: 1000;
+        }
+
+        .dot { width: 8px; height: 8px; border-radius: 50%; background: #aaa; transition: background 0.3s; }
+        .dot.active { background: var(--accent-green); box-shadow: 0 0 10px var(--accent-green); }
+        .dot.error { background: var(--accent-red); box-shadow: 0 0 10px var(--accent-red); }
+
+        .feed-container {
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            border-radius: 16px;
+            height: calc(100vh - 200px);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .feed-scroll {
+            flex: 1;
+            overflow-y: auto;
+            padding: 16px;
+        }
+
+        .feed-item {
+            display: flex;
+            gap: 16px;
+            padding: 10px;
+            border-bottom: 1px solid rgba(255,255,255,0.03);
+            font-size: 13px;
+        }
+
+        .feed-time { color: var(--text-secondary); width: 80px; flex-shrink: 0; }
+    </style>
+</head>
+<body>
+
+    <aside class="sidebar">
+        <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 40px;">
+            <div style="width: 32px; height: 32px; background: linear-gradient(135deg, var(--accent-blue), var(--accent-green)); border-radius: 8px; display: flex; align-items: center; justify-content: center; color: black; font-weight: 700;">S</div>
+            <div style="font-size: 20px; font-weight: 700; color: white;">SAIR INTEL</div>
+        </div>
+
+        <nav>
+            <div style="color: var(--text-secondary); font-size: 11px; font-weight: 800; margin-bottom: 12px; letter-spacing: 1px;">MONITORING</div>
+            <div class="nav-item active" onclick="switchView('telemetry', this)">
+                <i data-lucide="activity" size="18"></i> Live Telemetry
+            </div>
+            <div class="nav-item" onclick="switchView('mesh', this)">
+                <i data-lucide="camera" size="18"></i> Camera Mesh
+            </div>
+            
+            <div style="color: var(--text-secondary); font-size: 11px; font-weight: 800; margin: 24px 0 12px 0; letter-spacing: 1px;">INTELLIGENCE</div>
+            <div class="nav-item" onclick="switchView('audit', this)">
+                <i data-lucide="monitor-dot" size="18"></i> API Traffic Audit
+            </div>
+            <div class="nav-item" onclick="switchView('logs', this)">
+                <i data-lucide="terminal" size="18"></i> System Logs
+            </div>
+
+            <div style="color: var(--text-secondary); font-size: 11px; font-weight: 800; margin: 24px 0 12px 0; letter-spacing: 1px;">AI CONTROL</div>
+            <div style="display: flex; flex-direction: column; gap: 8px;">
+                <button onclick="simulateIncident('accident')" style="background: rgba(255, 77, 77, 0.1); border: 1px solid rgba(255, 77, 77, 0.3); color: var(--accent-red); padding: 8px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer; transition: 0.2s;" onmouseover="this.style.background='rgba(255, 77, 77, 0.2)'" onmouseout="this.style.background='rgba(255, 77, 77, 0.1)'">SIMULATE ACCIDENT</button>
+                <button onclick="resetLanes()" style="background: rgba(0, 210, 255, 0.1); border: 1px solid rgba(0, 210, 255, 0.3); color: var(--accent-blue); padding: 8px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer; transition: 0.2s;" onmouseover="this.style.background='rgba(0, 210, 255, 0.2)'" onmouseout="this.style.background='rgba(0, 210, 255, 0.1)'">RESET ALL LANES</button>
+            </div>
+        </nav>
+
+        <div style="margin-top: auto; padding: 16px; background: rgba(0, 210, 255, 0.05); border: 1px solid rgba(0, 210, 255, 0.1); border-radius: 12px;">
+            <div style="font-size: 12px; color: var(--accent-blue); font-weight: 600;">BACKEND NODE</div>
+            <div style="display: flex; align-items: center; gap: 6px; margin-top: 8px;">
+                <div id="backend-status-dot" class="dot"></div>
+                <span style="font-size: 12px;" id="backend-status-text">DISCONNECTED</span>
+            </div>
+        </div>
+    </aside>
+
+    <main class="main-content">
+        <header style="margin-bottom: 40px; display: flex; justify-content: space-between; align-items: center;">
+            <h1 id="view-title" style="font-size: 28px; font-weight: 700;">Live Telemetry</h1>
+            <div style="text-align: right;">
+                <div style="font-size: 14px; font-weight: 600;" id="clock">--:--:--</div>
+                <div style="font-size: 11px; color: var(--text-secondary);" id="date">SAIR-INTEL v2.0</div>
+            </div>
+        </header>
+
+        <!-- VIEW: TELEMETRY -->
+        <section id="view-telemetry" class="view-section active">
+            <div class="dashboard-grid">
+                <div class="card">
+                    <div style="color: var(--text-secondary); font-size: 12px; font-weight: 700; margin-bottom: 12px;">CPU UTILIZATION</div>
+                    <div style="font-size: 32px; font-weight: 700;" id="cpu-val">0%</div>
+                    <div style="height: 4px; background: rgba(255,255,255,0.05); border-radius: 2px; margin-top: 12px;">
+                        <div id="cpu-bar" style="height: 100%; background: var(--accent-blue); width: 0%; transition: width 0.3s;"></div>
+                    </div>
+                </div>
+                <div class="card">
+                    <div style="color: var(--text-secondary); font-size: 12px; font-weight: 700; margin-bottom: 12px;">AI PROCESSING FPS</div>
+                    <div style="font-size: 32px; font-weight: 700;" id="fps-val">0.0</div>
+                    <div style="height: 4px; background: rgba(255,255,255,0.05); border-radius: 2px; margin-top: 12px;">
+                        <div id="fps-bar" style="height: 100%; background: var(--accent-green); width: 0%; transition: width 0.3s;"></div>
+                    </div>
+                </div>
+                <div class="card">
+                    <div style="color: var(--text-secondary); font-size: 12px; font-weight: 700; margin-bottom: 12px;">MEMORY (RAM)</div>
+                    <div style="font-size: 32px; font-weight: 700;" id="mem-val">0%</div>
+                    <div style="height: 4px; background: rgba(255,255,255,0.05); border-radius: 2px; margin-top: 12px;">
+                        <div id="mem-bar" style="height: 100%; background: var(--accent-red); width: 0%; transition: width 0.3s;"></div>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="feed-container">
+                <div style="padding: 16px; border-bottom: 1px solid var(--card-border); font-weight: 700; font-size: 14px;">INTELLIGENCE STREAM</div>
+                <div class="feed-scroll" id="intel-stream"></div>
+            </div>
+        </section>
+
+        <!-- VIEW: MESH -->
+        <section id="view-mesh" class="view-section">
+            <div id="mesh-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px;">
+                <!-- Cameras injected here -->
+            </div>
+        </section>
+
+        <!-- VIEW: API AUDIT -->
+        <section id="view-audit" class="view-section">
+            <div class="feed-container">
+                <div style="padding: 16px; border-bottom: 1px solid var(--card-border); display: flex; justify-content: space-between; align-items: center;">
+                    <span style="font-weight: 700; font-size: 14px;">LIVE TRAFFIC MONITOR (Backend ↔ Dashboard)</span>
+                    <span class="status-badge status-online">Interpreting HTTP/WS</span>
+                </div>
+                <div style="flex: 1; overflow-y: auto;">
+                    <table class="traffic-table">
+                        <thead>
+                            <tr>
+                                <th>Time</th>
+                                <th>Method</th>
+                                <th>Path</th>
+                                <th>Status</th>
+                                <th>Lat</th>
+                            </tr>
+                        </thead>
+                        <tbody id="traffic-body">
+                            <!-- Traffic injected here -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- VIEW: LOGS -->
+        <section id="view-logs" class="view-section">
+            <div class="feed-container" style="background: #000; font-family: 'Courier New', Courier, monospace;">
+                <div class="feed-scroll" id="system-logs" style="color: #0f0; font-size: 12px;"></div>
+            </div>
+        </section>
+
+        <div id="connection-banner">
+            <div id="ws-dot" class="dot"></div>
+            <span id="ws-text">WS WAITING</span>
+        </div>
+    </main>
+
+    <script>
+        const CONFIG = {
+            API: 'http://localhost:8081/api',
+            WS: 'ws://localhost:8081/ws'
+        };
+
+        const state = {
+            activeView: 'telemetry',
+            socket: null
+        };
+
+        // --- DOM Elements ---
+        const ui = {
+            title: document.getElementById('view-title'),
+            intel: document.getElementById('intel-stream'),
+            traffic: document.getElementById('traffic-body'),
+            logs: document.getElementById('system-logs'),
+            wsDot: document.getElementById('ws-dot'),
+            wsText: document.getElementById('ws-text'),
+            beDot: document.getElementById('backend-status-dot'),
+            beText: document.getElementById('backend-status-text')
+        };
+
+        // --- Core Functions ---
+        function switchView(viewId, el) {
+            document.querySelectorAll('.view-section').forEach(s => s.classList.remove('active'));
+            document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+            
+            document.getElementById(`view-${viewId}`).classList.add('active');
+            el.classList.add('active');
+            
+            state.activeView = viewId;
+            ui.title.innerText = el.innerText.trim();
+        }
+
+        function addIntel(msg, color = 'var(--text-primary)') {
+            const time = new Date().toLocaleTimeString('en-GB', { hour12: false });
+            const item = document.createElement('div');
+            item.className = 'feed-item';
+            item.innerHTML = `<div class="feed-time">${time}</div><div style="color: ${color}">${msg}</div>`;
+            ui.intel.prepend(item);
+            if (ui.intel.children.length > 50) ui.intel.lastElementChild.remove();
+        }
+
+        function addTraffic(data) {
+            const time = new Date().toLocaleTimeString('en-GB', { hour12: false });
+            const row = document.createElement('tr');
+            row.style.animation = 'fadeIn 0.2s ease-out';
+            
+            // Check if it's an internal AI-triggered request
+            const isAI = data.path.includes('/incidents') || data.path.includes('/lanes');
+            const pathStyle = isAI ? 'color: var(--accent-blue); font-weight: 600;' : '';
+            const rowStyle = isAI ? 'background: rgba(0, 210, 255, 0.05);' : '';
+            
+            const statusColor = data.status >= 400 ? 'var(--accent-red)' : (data.status >= 300 ? '#ffcc00' : 'var(--accent-green)');
+            
+            row.innerHTML = `
+                <td style="color: var(--text-secondary); ${rowStyle}">${time}</td>
+                <td style="${rowStyle}"><span class="method-badge method-${data.method}">${data.method}</span></td>
+                <td style="font-family: monospace; ${pathStyle} ${rowStyle}">${data.path} ${isAI ? '<span style="font-size: 9px; opacity: 0.6;">[AI-INTERNAL]</span>' : ''}</td>
+                <td style="color: ${statusColor}; font-weight: 700; ${rowStyle}">${data.status}</td>
+                <td style="color: var(--accent-blue); ${rowStyle}">${data.duration_ms}ms</td>
+            `;
+            ui.traffic.prepend(row);
+            if (ui.traffic.children.length > 30) ui.traffic.lastElementChild.remove();
+        }
+
+        function addLog(msg) {
+            const div = document.createElement('div');
+            div.innerText = `> [${new Date().toISOString()}] ${msg}`;
+            ui.logs.appendChild(div);
+            ui.logs.scrollTop = ui.logs.scrollHeight;
+        }
+
+        async function pollTelemetry() {
+            try {
+                const res = await fetch(`${CONFIG.API}/system/telemetry`);
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.system) {
+                        document.getElementById('cpu-val').innerText = `${data.system.cpu_percent.toFixed(1)}%`;
+                        document.getElementById('cpu-bar').style.width = `${data.system.cpu_percent}%`;
+                        document.getElementById('mem-val').innerText = `${data.system.memory_percent.toFixed(1)}%`;
+                        document.getElementById('mem-bar').style.width = `${data.system.memory_percent}%`;
+                    }
+                    ui.beDot.className = 'dot active';
+                    ui.beText.innerText = 'ONLINE';
+                }
+            } catch (e) {
+                ui.beDot.className = 'dot error';
+                ui.beText.innerText = 'BACKEND OFFLINE';
+            }
+        }
+
+        async function simulateIncident(type) {
+            addLog(`Requesting manual ${type} simulation...`);
+            try {
+                const res = await fetch(`http://localhost:8081/api/test/simulate_incident?type=${type}`);
+                const data = await res.json();
+                addLog(`Simulation response: ${data.status}`);
+            } catch (e) {
+                addLog('Simulation request failed.');
+            }
+        }
+
+        async function resetLanes() {
+            addLog('Requesting global lane reset...');
+            try {
+                const res = await fetch('http://localhost:8081/api/test/reset_lanes');
+                const data = await res.json();
+                addLog(`Reset response: ${data.status}`);
+            } catch (e) {
+                addLog('Reset request failed.');
+            }
+        }
+
+        function initWS() {
+            addLog('Initializing Neural WebSocket handshake...');
+            state.socket = new WebSocket(CONFIG.WS);
+            
+            state.socket.onopen = () => {
+                ui.wsDot.className = 'dot active';
+                ui.wsText.innerText = 'WS CONNECTED';
+                addIntel('Encrypted telemetry uplink established.', 'var(--accent-green)');
+                addLog('WebSocket link verified. Intel layer active.');
+            };
+
+            state.socket.onmessage = (e) => {
+                const msg = JSON.parse(e.data);
+                
+                // Track API Traffic (NEW middleware data)
+                if (msg.type === 'api_traffic') {
+                    addTraffic(msg.data);
+                    return;
+                }
+
+                // Standard events
+                if (msg.type === 'camera_updated') {
+                    addIntel(`NODE: ${msg.data.id} changed status to ${msg.data.status}`, msg.data.status === 'online' ? 'var(--accent-green)' : 'var(--accent-red)');
+                    addLog(`EVENT: node_status_change(target=${msg.data.id}, status=${msg.data.status})`);
+                } else if (msg.type === 'incident_created') {
+                    const isSim = msg.data.metadata && msg.data.metadata.simulation;
+                    addIntel(`${isSim ? '[SIM] ' : ''}ALERT: New ${msg.data.incident_type} detected at ${msg.data.camera_id}`, 'var(--accent-red)');
+                    addLog(`${isSim ? 'SIMULATION: ' : 'WARNING: '}classification_trigger(type=${msg.data.incident_type}, loc=${msg.data.camera_id})`);
+                } else if (msg.type === 'lane_status_changed') {
+                    const color = msg.data.status === 'normal' ? 'var(--accent-green)' : 'var(--accent-red)';
+                    addIntel(`INTEL: ${msg.data.camera_id} Lane ${msg.data.lane} is now ${msg.data.status.toUpperCase()}`, color);
+                    addLog(`INTEL: lane_status(id=${msg.data.camera_id}, lane=${msg.data.lane}, status=${msg.data.status})`);
+                }
+            };
+
+            state.socket.onclose = () => {
+                ui.wsDot.className = 'dot error';
+                ui.wsText.innerText = 'WS DROPPED';
+                addLog('WebSocket connection lost. Retrying in 5s...');
+                setTimeout(initWS, 5000);
+            };
+        }
+
+        // --- Init ---
+        window.onload = () => {
+            lucide.createIcons();
+            setInterval(() => {
+                document.getElementById('clock').innerText = new Date().toLocaleTimeString('en-GB', { hour12: false });
+            }, 1000);
+
+            pollTelemetry();
+            setInterval(pollTelemetry, 2500);
+
+            // Fetch cameras and populate mesh
+            async function fetchCameras() {
+                try {
+                    const res = await fetch(`${CONFIG.API}/cameras`);
+                    if (!res.ok) throw new Error();
+                    const cameras = await res.json();
+                    
+                    addLog(`FETCH: retrieved ${cameras.length} camera nodes from backend.`);
+                    
+                    const meshGrid = document.getElementById('mesh-grid');
+                    meshGrid.innerHTML = cameras.map(c => `
+                        <div class="card" style="padding: 16px;">
+                            <div style="display: flex; justify-content: space-between; align-items: start; margin-bottom: 12px;">
+                                <span style="font-size: 12px; font-weight: 700; color: var(--accent-blue);">${c.id}</span>
+                                <span class="status-badge ${c.status === 'online' ? 'status-online' : 'status-error'}">${c.status}</span>
+                            </div>
+                            <div style="aspect-ratio: 16/9; background: #000; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #333; position: relative; overflow: hidden;">
+                                <i data-lucide="video" size="32"></i>
+                                ${c.status === 'online' ? `<img src="${CONFIG.API}/cameras/${c.id}/snapshot?t=${Date.now()}" style="position: absolute; top:0; left:0; width:100%; height:100%; object-fit: cover;" onerror="this.style.display='none'">` : ''}
+                            </div>
+                            <div style="margin-top: 12px; font-size: 11px; color: var(--text-secondary);">
+                                <div>Name: ${c.name || 'Unnamed Cam'}</div>
+                                <div style="margin-top: 4px; font-family: monospace; font-size: 9px; opacity: 0.6; word-break: break-all;">${c.stream_url}</div>
+                            </div>
+                        </div>
+                    `).join('');
+                    lucide.createIcons();
+                } catch (e) {
+                    addLog('ERROR: Failed to fetch camera nodes.');
+                }
+            }
+
+            fetchCameras();
+            setInterval(fetchCameras, 10000);
+
+            initWS();
+            
+            addIntel('SAIR Intel Layer v2.0 booted.');
+            addLog('System kernel check... OK');
+            addLog('Waiting for backend heartbeat...');
+        };
+    </script>
+</body>
+</html>

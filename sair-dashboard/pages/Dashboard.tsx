@@ -168,9 +168,6 @@ export const Dashboard: React.FC = () => {
 
         {/* Sidebar Column: AI Status & Recent Incidents */}
         <div className="lg:col-span-1 flex flex-col space-y-6 overflow-hidden">
-          {/* AI Tracking Health Widget */}
-          <AiStatusWidget />
-
           {/* Recent Incidents (Mini) */}
           <div className="glass-panel rounded-3xl p-8 flex flex-col flex-1 relative overflow-hidden bg-[#0f1115]/50 border border-white/5">
             <div className="flex items-center justify-between mb-8 relative z-10">

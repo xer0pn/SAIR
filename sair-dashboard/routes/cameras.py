@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import List, Optional, Any
 
 import cv2
-from fastapi import APIRouter, Depends, HTTPException, File, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, File, UploadFile, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -255,10 +255,18 @@ async def update_camera_lane_status(
     camera_id: str,
     lane_index: int,
     status: str,
+    request: Request,
     db=Depends(deps.get_db),
-    user=Depends(verify_admin),
+    user: Optional[dict] = Depends(deps.get_current_user_optional), # Use optional dependency
 ):
-    """Manually update the status of a specific lane."""
+    """Update the status of a specific lane."""
+    # Bypass auth for local AI engine
+    ip = request.client.host if request.client else ""
+    if ip != "127.0.0.1" and ip != "::1":
+        # Check for admin user if not local
+        if not user or user.get("role") != "admin":
+             raise HTTPException(status_code=403, detail="Not authorized")
+
     # Hardware sync if bridge is available
     if deps.hw_output:
         deps.hw_output.send_lane_status({lane_index: status})
@@ -266,6 +274,12 @@ async def update_camera_lane_status(
     success = db.update_lane_status(camera_id, lane_index, status)
     if not success:
         raise HTTPException(status_code=500, detail="Failed to update lane status")
+
+    # Broadcast to dashboards
+    await deps.manager.broadcast({
+        "type": "lane_status_changed",
+        "data": {"camera_id": camera_id, "lane": lane_index, "status": status}
+    })
     
     return {"status": "success", "camera_id": camera_id, "lane": lane_index, "new_status": status}
 

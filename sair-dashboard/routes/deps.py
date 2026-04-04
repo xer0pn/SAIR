@@ -21,3 +21,7 @@ frame_buffer: Dict[str, bytes] = {}  # camera_id -> latest JPEG frame
 frame_locks: Dict[str, threading.Lock] = {}  # camera_id -> lock
 detection_service = None            # engine.service.DetectionService instance
 manager = None                      # ConnectionManager instance from server.py
+hw_output = None                    # core.hardware.HardwareOutput instance
+
+# Authentication Dependencies
+from core.auth import verify_token_optional as get_current_user_optional

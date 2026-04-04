@@ -5,12 +5,23 @@ Incident-related API endpoints.
 import json
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+from datetime import datetime
 
 from core.auth import verify_token
 from routes import deps
 
 router = APIRouter()
+
+class IncidentCreate(BaseModel):
+    camera_id: str
+    incident_type: str = "accident"
+    severity: str = "medium"
+    lane: Optional[int] = 0
+    confidence: float = 0.0
+    timestamp: str = Field(default_factory=lambda: datetime.now().isoformat())
+    metadata: Optional[dict] = None
 
 
 def row_to_dict(row):
@@ -55,6 +66,30 @@ async def get_incidents(
         incidents.append(row)
 
     return incidents
+
+
+@router.post("/incidents")
+async def create_incident(incident: IncidentCreate, request: Request):
+    """Report a new incident (AI Engine or Manual)."""
+    # Bypass auth for local AI engine
+    ip = request.client.host if request.client else ""
+    if ip != "127.0.0.1" and ip != "::1":
+         # In a real app, check for a valid internal token here
+         pass
+
+    data = incident.model_dump()
+    incident_id = deps.db.log_incident(data)
+    
+    if not incident_id:
+        raise HTTPException(status_code=500, detail="Failed to log incident")
+
+    # Broadcast to all connected dashboards
+    await deps.manager.broadcast({
+        "type": "incident_created",
+        "data": {**data, "id": incident_id}
+    })
+
+    return {"status": "success", "id": incident_id}
 
 
 @router.post("/incidents/{incident_id}/resolve", dependencies=[Depends(verify_token)])

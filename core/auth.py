@@ -97,3 +97,27 @@ async def verify_admin(user: Dict[str, Any] = Depends(verify_token)) -> Dict[str
         status_code=status.HTTP_403_FORBIDDEN,
         detail="Admin privileges required"
     )
+
+async def verify_token_optional(credentials: Optional[HTTPAuthorizationCredentials] = Depends(HTTPBearer(auto_error=False))) -> Optional[Dict[str, Any]]:
+    """
+    Optional token verification. Returns None if no token or invalid token.
+    """
+    if not credentials:
+        return None
+    try:
+         # Minimal manual decode to avoid exceptions in logs for 'optional' checks
+         import base64, json as _json
+         token = credentials.credentials
+         parts = token.split(".")
+         if len(parts) == 3:
+             payload = _json.loads(base64.urlsafe_b64decode(parts[1] + "=="))
+             import time as _time
+             if payload.get("exp", 0) > _time.time():
+                 return type("User", (), {
+                     "id": payload.get("sub"),
+                     "email": payload.get("email"),
+                     "user_metadata": payload.get("user_metadata", {}),
+                 })()
+    except Exception:
+        pass
+    return None

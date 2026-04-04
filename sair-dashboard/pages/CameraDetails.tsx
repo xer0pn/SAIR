@@ -239,64 +239,9 @@ export const CameraDetails: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-bold text-slate-500 uppercase">Lane Status Center</h4>
-                    <Shield className="w-3 h-3 text-slate-600" />
-                  </div>
-                  <div className="space-y-2">
-                    {lanesLoading ? (
-                      <div className="animate-pulse flex space-x-2">
-                        {[1, 2, 3].map(i => <div key={i} className="h-10 flex-1 bg-white/5 rounded-lg" />)}
-                      </div>
-                    ) : laneStatuses.length > 0 ? (
-                      <div className="grid grid-cols-1 gap-2">
-                        {laneStatuses.map((lane) => (
-                          <div key={lane.id} className={`flex items-center justify-between p-3 rounded-xl border transition-all ${
-                            lane.status === 'blocked' ? 'bg-red-500/10 border-red-500/20' : 'bg-green-500/10 border-green-500/20'
-                          }`}>
-                            <div className="flex items-center gap-2">
-                              {lane.status === 'blocked' ? (
-                                <ShieldAlert className="w-4 h-4 text-red-500" />
-                              ) : (
-                                <ShieldCheck className="w-4 h-4 text-green-500" />
-                              )}
-                              <div>
-                                <p className="text-xs font-bold text-white uppercase">Lane {lane.lane + 1}</p>
-                                <p className={`text-[10px] ${lane.status === 'blocked' ? 'text-red-400' : 'text-green-400'}`}>
-                                  {lane.status === 'blocked' ? `BLOCKED since ${new Date(lane.blocked_since!).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'CLEAR / NORMAL'}
-                                </p>
-                              </div>
-                            </div>
-                            {isAdmin && (
-                              <button
-                                onClick={() => handleUpdateLane(lane.lane, lane.status === 'blocked' ? 'normal' : 'blocked')}
-                                className="px-2 py-1 bg-white/5 hover:bg-white/10 rounded-md text-[10px] font-bold text-slate-400 hover:text-white transition-all border border-white/10"
-                              >
-                                TOGGLE
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="p-4 bg-white/5 rounded-xl border border-dashed border-white/10 text-center">
-                        <p className="text-[10px] text-slate-500 italic">No real-time lane tracking data</p>
-                      </div>
-                    )}
-                  </div>
-                </div>
 
-                <div className="space-y-4">
-                  <h4 className="text-xs font-bold text-slate-500 uppercase">Lane Configuration</h4>
-                  <button
-                    onClick={() => setShowLaneModal(true)}
-                    className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-yellow-400/10 hover:bg-yellow-400/20 border border-yellow-400/30 hover:border-yellow-400/60 text-yellow-400 font-bold text-sm rounded-xl transition-all"
-                  >
-                    <Layers className="w-4 h-4" />
-                    Configure Lanes
-                  </button>
-                </div>
+
+
 
                 {isAdmin && (
                   <div className="space-y-4">

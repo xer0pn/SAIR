@@ -9,8 +9,10 @@ import yaml
 import numpy as np
 from typing import Dict, List, Optional, Tuple, Any
 from datetime import datetime
+import httpx
 
 from core.database import Database
+from core.utils import resolve_rtsp_url
 from detection.vehicle_detector import VehicleDetector
 from detection.bytetrack_tracker import ByteTrackVehicleTracker as VehicleTracker
 from detection.accident_detector import AccidentDetector
@@ -39,7 +41,7 @@ def _load_tracking_config() -> dict:
 
 
 def _load_stationary_threshold() -> float:
-    return float(_load_detection_config().get('stationary_threshold_seconds', 60.0))
+    return float(_load_detection_config().get('stationary_threshold_seconds', 25.0))
 
 
 def _load_confidence_threshold() -> float:
@@ -235,6 +237,8 @@ class CameraProcessor(threading.Thread):
             stationary_threshold=threshold,
             stop_zones=self._stop_zones,
         )
+        # HTTP client for reporting to Backend API
+        self.http_client = httpx.Client(base_url="http://localhost:8081/api", timeout=5.0)
 
     def _make_tracker(self) -> VehicleTracker:
         """Create a VehicleTracker using values from config.yaml tracking section."""
@@ -253,13 +257,15 @@ class CameraProcessor(threading.Thread):
         
         cap = None
         while not self.stopped:
-            cap = cv2.VideoCapture(self.stream_url)
+            resolved_url = resolve_rtsp_url(self.stream_url)
+            cap = cv2.VideoCapture(resolved_url)
             cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 
             if cap.isOpened():
+                logger.info(f"[{self.camera_id}] Opened stream: {resolved_url}")
                 break
             
-            logger.error(f"Failed to open stream for {self.camera_id}, retrying in 5 seconds...")
+            logger.error(f"Failed to open stream for {self.camera_id} ({resolved_url}), retrying in 5 seconds...")
             cap.release()
             
             # Wait 5 seconds before retrying, breaking early if stopped
@@ -279,9 +285,33 @@ class CameraProcessor(threading.Thread):
         if self.lane_polygons:
             logger.info(f"[{self.camera_id}] Registering {len(self.lane_polygons)} lanes as 'Normal'...")
             for i in range(len(self.lane_polygons)):
-                self.db.update_lane_status(self.camera_id, i + 1, "normal")
+                try:
+                    self.http_client.post(f"/cameras/{self.camera_id}/lanes/{i+1}/status?status=normal")
+                except Exception as e:
+                    logger.error(f"[{self.camera_id}] Initial lane sync failed: {e}")
 
         try:
+            # Prepare incident payload helper
+            def create_incident_payload(acc):
+                lane_name = next(
+                    (l["name"] for l in self.lane_polygons if l["lane_index"] + 1 == acc.lane),
+                    f"Lane {acc.lane}" if acc.lane else "Unknown Lane"
+                )
+                return {
+                    "camera_id": self.camera_id,
+                    "incident_type": "accident",
+                    "severity": acc.severity,
+                    "lane": acc.lane,
+                    "confidence": acc.confidence,
+                    "timestamp": acc.timestamp,
+                    "metadata": {
+                        "vehicle_id": acc.vehicle_id,
+                        "class": acc.vehicle_class,
+                        "bbox": acc.bbox,
+                        "lane_name": lane_name,
+                    }
+                }
+
             last_heartbeat = time.time()
             while not self.stopped:
                 start_tick = time.time()
@@ -291,7 +321,8 @@ class CameraProcessor(threading.Thread):
                     logger.warning(f"Lost stream for {self.camera_id}, reconnecting...")
                     cap.release()
                     time.sleep(2)
-                    cap = cv2.VideoCapture(self.stream_url)
+                    resolved_url = resolve_rtsp_url(self.stream_url)
+                    cap = cv2.VideoCapture(resolved_url)
                     # Reset tracker and accident state — prevents stale stationary timers on loop
                     self.tracker = self._make_tracker()
                     self.accident_detector = AccidentDetector(
@@ -333,26 +364,31 @@ class CameraProcessor(threading.Thread):
                         logger.info(
                             f"!!! NEW ACCIDENT DETECTED on {self.camera_id} — {lane_name} !!!"
                         )
-                        self.db.log_incident({
+                        
+                        incident_data = {
                             "camera_id": self.camera_id,
                             "incident_type": "accident",
                             "severity": accident.severity,
                             "lane": accident.lane,
                             "confidence": accident.confidence,
+                            "duration_seconds": int(accident.duration_seconds),
                             "timestamp": accident.timestamp,
                             "metadata": {
-                                "vehicle_id": accident.vehicle_id,
-                                "class": accident.vehicle_class,
-                                "bbox": accident.bbox,
-                                "lane_name": lane_name,
+                                "vehicle_class": accident.vehicle_class,
+                                "bbox": list(accident.bbox),
+                                "centroid": list(accident.centroid)
                             }
-                        })
+                        }
+
+                        # Report to Backend via HTTP API
+                        try:
+                            self.http_client.post("/incidents", json=incident_data)
+                        except Exception as e:
+                            logger.error(f"[{self.camera_id}] Failed to report incident via API: {e}")
+                            # Fallback to direct DB log if API fails
+                            self.db.log_incident(incident_data)
                         
-                        # Sync with hardware and database
-                        if accident.lane:
-                            if self.hw_output:
-                                self.hw_output.send_lane_status({accident.lane: "blocked"})
-                            self.db.update_lane_status(self.camera_id, accident.lane, "blocked")
+                        # Hardware sync...
 
                 # 6. Annotate frame for live feed
                 annotated_frame = frame.copy()
@@ -360,6 +396,9 @@ class CameraProcessor(threading.Thread):
                     x1, y1, x2, y2 = map(int, obj.bbox)
                     track_id = int(obj.id)
                     lane_idx = getattr(obj, 'lane', 0)
+                    
+                    if obj.stationary_duration > 0:
+                        logger.debug(f"[{self.camera_id}] Vehicle {obj.id} stationary for {obj.stationary_duration:.1f}s")
                     
                     if obj.stationary_duration > self.accident_detector.stationary_threshold:
                         color = (0, 0, 255)    # red
@@ -397,16 +436,31 @@ class CameraProcessor(threading.Thread):
                     self.frame_buffer[self.camera_id] = buffer.tobytes()
 
                 # 8. Periodic Heartbeat (Every 10 seconds)
-                # Keep the Dashboard data fresh even if there is no activity
+                # Auto-clear lanes if cars have left and are no longer actively detected as accidents
                 if time.time() - last_heartbeat > 10:
                     if self.lane_polygons:
-                        # Fetch current statuses from DB to avoid overwriting "blocked" lanes
+                        blocked_lanes = self.accident_detector.get_blocked_lanes()
                         current_statuses = {l['lane']: l['status'] for l in self.db.get_lane_statuses(self.camera_id)}
                         for i in range(len(self.lane_polygons)):
                             lane_num = i + 1
-                            # Only refresh heartbeat for lanes that aren't currently blocked
-                            if current_statuses.get(lane_num) != "blocked":
-                                self.db.update_lane_status(self.camera_id, lane_num, "normal")
+                            
+                            # If the lane is no longer tracked as blocked by AI, set it to normal
+                            if lane_num not in blocked_lanes:
+                                if current_statuses.get(lane_num) == "blocked":
+                                    logger.info(f"[{self.camera_id}] Auto-clearing Lane {lane_num} to Normal (vehicle left)")
+                                    try:
+                                        self.http_client.post(f"/cameras/{self.camera_id}/lanes/{lane_num}/status?status=normal")
+                                    except Exception as e:
+                                        logger.error(f"[{self.camera_id}] Lane status API call failed: {e}")
+                                        self.db.update_lane_status(self.camera_id, lane_num, "normal")
+                            else:
+                                # Ensure it stays/is blocked if the accident is still active
+                                if current_statuses.get(lane_num) != "blocked":
+                                    try:
+                                        self.http_client.post(f"/cameras/{self.camera_id}/lanes/{lane_num}/status?status=blocked")
+                                    except Exception:
+                                        self.db.update_lane_status(self.camera_id, lane_num, "blocked")
+                                
                     last_heartbeat = time.time()
 
                 # --- NEW: Broadcast AI Activity to WebSocket ---

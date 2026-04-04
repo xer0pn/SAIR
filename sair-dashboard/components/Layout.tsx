@@ -1,7 +1,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, Video, AlertTriangle, Map, Menu, Bell, User, Settings, LogOut, BarChart3, Wifi, WifiOff, ChevronRight, Ambulance, Info, Siren, MapPin, Clock } from 'lucide-react';
+import { LayoutDashboard, Video, AlertTriangle, Map, Menu, Bell, User, Settings, LogOut, BarChart3, Wifi, WifiOff, ChevronRight, Ambulance, Info, Siren, MapPin, Clock, Activity } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useIncidents } from '../context/IncidentContext';
 import { IncidentSeverity, EmergencyDispatchStatus } from '../types';
@@ -167,6 +167,7 @@ export const Layout: React.FC = () => {
     { to: '/incidents', icon: AlertTriangle, label: 'Incidents' },
     { to: '/map', icon: Map, label: 'Traffic Map' },
     { to: '/analytics', icon: BarChart3, label: 'Analytics' },
+    { to: '/system_intel.html', icon: Activity, label: 'System Intel', external: true },
     ...(user?.role === 'admin' ? [{ to: '/settings', icon: Settings, label: 'Settings' }] : []),
   ];
 
@@ -202,25 +203,38 @@ export const Layout: React.FC = () => {
 
         <nav className="flex-1 py-8 px-4 space-y-3 overflow-y-auto">
           {navItems.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              className={({ isActive }) => `
-                flex items-center px-4 py-3.5 rounded-xl transition-all duration-300 group relative overflow-hidden
-                ${isActive
-                  ? 'bg-white/5 text-yellow-400 border border-yellow-500/20 shadow-[0_0_15px_rgba(250,204,21,0.05)]'
-                  : 'text-slate-500 hover:text-slate-200 hover:bg-white/5'
-                }
-              `}
-            >
-              {({ isActive }) => (
-                <>
-                  <item.icon className={`w-5 h-5 shrink-0 transition-transform duration-300 ${isActive ? 'scale-110 drop-shadow-[0_0_5px_rgba(250,204,21,0.5)]' : 'group-hover:scale-110'}`} />
-                  <span className="hidden lg:block ml-3 font-medium tracking-wide text-sm">{item.label}</span>
-                  {isActive && <div className="absolute right-2 w-1.5 h-1.5 rounded-full bg-yellow-400 shadow-[0_0_10px_#facc15]"></div>}
-                </>
-              )}
-            </NavLink>
+            item.external ? (
+              <a
+                key={item.to}
+                href={item.to}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center px-4 py-3.5 rounded-xl transition-all duration-300 group relative overflow-hidden text-slate-500 hover:text-slate-200 hover:bg-white/5"
+              >
+                <item.icon className="w-5 h-5 shrink-0 transition-transform duration-300 group-hover:scale-110" />
+                <span className="hidden lg:block ml-3 font-medium tracking-wide text-sm">{item.label}</span>
+              </a>
+            ) : (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                className={({ isActive }) => `
+                  flex items-center px-4 py-3.5 rounded-xl transition-all duration-300 group relative overflow-hidden
+                  ${isActive
+                    ? 'bg-white/5 text-yellow-400 border border-yellow-500/20 shadow-[0_0_15px_rgba(250,204,21,0.05)]'
+                    : 'text-slate-500 hover:text-slate-200 hover:bg-white/5'
+                  }
+                `}
+              >
+                {({ isActive }) => (
+                  <>
+                    <item.icon className={`w-5 h-5 shrink-0 transition-transform duration-300 ${isActive ? 'scale-110 drop-shadow-[0_0_5px_rgba(250,204,21,0.5)]' : 'group-hover:scale-110'}`} />
+                    <span className="hidden lg:block ml-3 font-medium tracking-wide text-sm">{item.label}</span>
+                    {isActive && <div className="absolute right-2 w-1.5 h-1.5 rounded-full bg-yellow-400 shadow-[0_0_10px_#facc15]"></div>}
+                  </>
+                )}
+              </NavLink>
+            )
           ))}
         </nav>
 
