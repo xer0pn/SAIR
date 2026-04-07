@@ -64,28 +64,29 @@ class MockOutput(HardwareOutput):
 
             if accident:
                 print(f"\n{'='*50}")
-                print(f"[MOCK ESP32] ACCIDENT DETECTED!")
+                print(f"[SYSTEM CONTROL] EVENT: ACCIDENT DETECTED!")
                 print(f"  Lane: {lane}")
                 print(f"  Confidence: {confidence:.2f}")
                 print(f"  Time: {timestamp}")
                 print(f"{'='*50}\n")
             else:
-                print(f"[MOCK ESP32] Status: Normal | Lane {lane}")
+                print(f"[SYSTEM CONTROL] Lane {lane}: NORMAL")
         return True
 
     def send_lane_status(self, lane_statuses: Dict[int, str]) -> bool:
         if self.verbose:
-            print("\n[MOCK ESP32] Lane Status Update:")
+            print("\n[SYSTEM CONTROL] Hardware Sync Update:")
             for lane, status in sorted(lane_statuses.items()):
-                indicator = "RED - BLOCKED" if status == "blocked" else "GREEN - OPEN"
+                if lane == 0: continue # Skip legacy dummy lane
+                indicator = "X (BLOCKED)" if status == "blocked" else "ARROW (OPEN)"
                 print(f"  Lane {lane}: {indicator}")
             print()
         return True
 
     def send_signal_status(self, signal_id: str, status: str, esp32_url: Optional[str] = None) -> bool:
         if self.verbose:
-            url_info = f" at {esp32_url}" if esp32_url else ""
-            print(f"[MOCK ESP32] SIGNAL {signal_id}: {status}{url_info}")
+            url_info = f" -> {esp32_url}" if esp32_url else ""
+            print(f"[SYSTEM CONTROL] SIGNAL {signal_id}: {status}{url_info}")
         return True
 
 

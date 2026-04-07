@@ -124,7 +124,10 @@ class VehicleDetector:
         # Merge our defaults with provided kwargs
         inference_args = {
             "conf": self.confidence_threshold,
-            "iou": 0.15,
+            "iou": 0.45,
+            # agnostic_nms removed — in accident scenes two vehicles physically overlap
+            # in the frame and agnostic_nms was suppressing one of them, causing flicker.
+            # Cross-class same-vehicle duplicates are handled by our _deduplicate() pass.
             "verbose": False
         }
         inference_args.update(kwargs)
@@ -180,12 +183,27 @@ class VehicleDetector:
 
         return self._deduplicate(detections)
 
-    def _deduplicate(self, detections: List[Detection], center_threshold: int = 60) -> List[Detection]:
-        """Remove duplicate detections of the same vehicle.
+    @staticmethod
+    def _iou(a: tuple, b: tuple) -> float:
+        """Compute Intersection over Union for two (x1,y1,x2,y2) boxes."""
+        ix1 = max(a[0], b[0])
+        iy1 = max(a[1], b[1])
+        ix2 = min(a[2], b[2])
+        iy2 = min(a[3], b[3])
+        inter = max(0, ix2 - ix1) * max(0, iy2 - iy1)
+        if inter == 0:
+            return 0.0
+        area_a = (a[2] - a[0]) * (a[3] - a[1])
+        area_b = (b[2] - b[0]) * (b[3] - b[1])
+        return inter / (area_a + area_b - inter)
 
-        IoU-based NMS misses duplicates when boxes are offset at different scales.
-        This pass removes any detection whose center is within `center_threshold`
-        pixels of a higher-confidence detection.
+    def _deduplicate(self, detections: List[Detection], iou_threshold: float = 0.3) -> List[Detection]:
+        """Remove duplicate detections of the same vehicle using IoU.
+
+        Two boxes with IoU > 0.3 are considered the same vehicle — keep only
+        the higher-confidence one. This catches duplicates at different scales
+        or from multi-class detection (car + truck on same vehicle) that YOLO's
+        internal NMS misses because it's class-specific by default.
         """
         if len(detections) <= 1:
             return detections
@@ -195,15 +213,11 @@ class VehicleDetector:
         kept = []
 
         for det in sorted_dets:
-            cx, cy = det.center
-            too_close = False
-            for kept_det in kept:
-                kx, ky = kept_det.center
-                dist = np.sqrt((cx - kx) ** 2 + (cy - ky) ** 2)
-                if dist < center_threshold:
-                    too_close = True
-                    break
-            if not too_close:
+            duplicate = any(
+                self._iou(det.bbox, k.bbox) > iou_threshold
+                for k in kept
+            )
+            if not duplicate:
                 kept.append(det)
 
         return kept

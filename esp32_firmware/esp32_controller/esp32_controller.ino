@@ -1,449 +1,247 @@
 /**
- * SAIR - ESP32 Controller Firmware
- * Receives detection results and controls OLED display + traffic lights.
+ * SAIR - ESP32 Controller Firmware (WebSocket Version)
+ * Receives detection results via WebSocket and controls OLED display.
  *
  * Hardware:
  * - ESP32 DevKit
  * - SSD1306 OLED Display (128x64, I2C)
- * - Traffic Light LEDs (Red, Yellow, Green)
  *
  * Libraries required:
- * - Adafruit_SSD1306
- * - Adafruit_GFX
- * - ArduinoJson
+ * - WebSockets (by Markus Sattler)
+ * - ArduinoJson (by Benoit Blanchon)
+ * - U8g2 (by oliver)
  */
 
-#include <WiFi.h>
-#include <WebServer.h>
 #include <ArduinoJson.h>
-#include <Wire.h>
-#include <Adafruit_GFX.h>
-#include <Adafruit_SSD1306.h>
+#include <U8g2lib.h>
+#include <WebSocketsClient.h>
+#include <WiFi.h>
 
-// ============== CONFIGURATION ==============
-// WiFi credentials - UPDATE THESE
-const char* ssid = "YOUR_WIFI_SSID";
-const char* password = "YOUR_WIFI_PASSWORD";
+// -----------------------
+// WiFi settings
+// -----------------------
+const char *ssid = "1";                      // ← Hotspot SSID
+const char *password = "MaM76277627MaM";     // ← Hotspot Password
 
-// Server port
-const int serverPort = 80;
+// -----------------------
+// Device Configuration
+// -----------------------
+const char* assigned_camera = "CAM-CAMERA1"; // ← Matches 'cars1.mp4' in DB
 
-// ============== PIN DEFINITIONS ==============
-// OLED Display (I2C)
-#define SCREEN_WIDTH 128
-#define SCREEN_HEIGHT 64
-#define OLED_RESET -1
-#define OLED_I2C_ADDRESS 0x3C
+// -----------------------
+// WebSocket
+// -----------------------
+WebSocketsClient webSocket;
+const char* ws_host = "192.168.100.223"; // ← Laptop IP on hotspot "1"
+const uint16_t ws_port = 8081;         // ← backend is on 8081
+const char* ws_path = "/ws";
 
-// Traffic Light LEDs
-#define LED_RED_PIN 25
-#define LED_YELLOW_PIN 26
-#define LED_GREEN_PIN 27
+// -----------------------
+// U8G2 Display (I2C)
+// -----------------------
+// Standard ESP32 I2C: SDA=21, SCL=22
+U8G2_SSD1306_128X64_NONAME_F_HW_I2C u8g2(U8G2_R0, /* reset=*/U8X8_PIN_NONE);
 
-// Buzzer (optional)
-#define BUZZER_PIN 33
+// -----------------------
+// Lane states
+// -----------------------
+#define STATE_NORMAL 0
+#define STATE_DANGER 1
 
-// ============== GLOBALS ==============
-Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
-WebServer server(serverPort);
+int laneState[3] = {STATE_NORMAL, STATE_NORMAL, STATE_NORMAL};
 
-// Lane status (1=normal, 0=blocked)
-int laneStatus[3] = {1, 1, 1};  // 3 lanes
-bool accidentActive = false;
-int accidentLane = 0;
-float accidentConfidence = 0;
-String lastUpdate = "";
+// For blinking animation
+bool blinkState = true;
+unsigned long lastBlink = 0;
+const int blinkInterval = 500;
 
-// ============== DISPLAY FUNCTIONS ==============
-void initDisplay() {
-    if (!display.begin(SSD1306_SWITCHCAPVCC, OLED_I2C_ADDRESS)) {
-        Serial.println("SSD1306 allocation failed");
-        return;
-    }
-    display.clearDisplay();
-    display.setTextSize(1);
-    display.setTextColor(SSD1306_WHITE);
-    display.setCursor(0, 0);
-    display.println("SAIR Controller");
-    display.println("Initializing...");
-    display.display();
+// -----------------------
+// Draw arrow for one lane
+// -----------------------
+void drawArrow(int x, int y) {
+  u8g2.drawLine(x, y, x, y - 10);
+  u8g2.drawLine(x, y - 10, x - 4, y - 6);
+  u8g2.drawLine(x, y - 10, x + 4, y - 6);
 }
 
-void updateDisplay() {
-    display.clearDisplay();
+// -----------------------
+// Draw "X" danger icon
+// -----------------------
+void drawDangerX(int x, int y) {
+  u8g2.drawLine(x - 4, y - 4, x + 4, y + 4);
+  u8g2.drawLine(x + 4, y - 4, x - 4, y + 4);
+}
 
-    // Title
-    display.setTextSize(1);
-    display.setCursor(0, 0);
-    display.println("SAIR - Lane Status");
-    display.drawLine(0, 10, SCREEN_WIDTH, 10, SSD1306_WHITE);
+// -----------------------
+// Draw all lanes
+// -----------------------
+void drawLanes() {
+  u8g2.clearBuffer();
 
-    // Lane status display
-    int laneWidth = SCREEN_WIDTH / 3;
-    int laneTop = 15;
-    int laneHeight = 35;
+  // Draw Title
+  u8g2.setFont(u8g2_font_6x10_tf);
+  u8g2.drawStr(0, 10, "SAIR - PRODUCTION");
+  
+  // Link status indicator
+  if (webSocket.isConnected()) {
+    u8g2.drawStr(95, 10, "LINK");
+  } else {
+    u8g2.drawStr(95, 10, "OFF");
+  }
+  
+  u8g2.drawLine(0, 12, 128, 12);
 
-    for (int i = 0; i < 3; i++) {
-        int x = i * laneWidth;
+  // Lane positions
+  int laneX[3] = {28, 64, 100};
+  int laneY = 42;
 
-        // Draw lane border
-        display.drawRect(x + 2, laneTop, laneWidth - 4, laneHeight, SSD1306_WHITE);
+  for (int i = 0; i < 3; i++) {
 
-        // Lane number
-        display.setTextSize(1);
-        display.setCursor(x + laneWidth/2 - 6, laneTop + 2);
-        display.print("L");
-        display.print(i + 1);
-
-        // Status indicator
-        display.setTextSize(2);
-        display.setCursor(x + laneWidth/2 - 6, laneTop + 14);
-
-        if (laneStatus[i] == 1) {
-            // Normal - Arrow up
-            display.print("^");
-        } else {
-            // Blocked - X
-            display.print("X");
-        }
-    }
-
-    // Accident alert
-    if (accidentActive) {
-        display.fillRect(0, 52, SCREEN_WIDTH, 12, SSD1306_WHITE);
-        display.setTextColor(SSD1306_BLACK);
-        display.setTextSize(1);
-        display.setCursor(2, 54);
-        display.print("ACCIDENT L");
-        display.print(accidentLane);
-        display.print(" ");
-        display.print((int)(accidentConfidence * 100));
-        display.print("%");
-        display.setTextColor(SSD1306_WHITE);
+    if (laneState[i] == 0) {
+      // Normal arrow (blink)
+      if (blinkState)
+        drawArrow(laneX[i], laneY);
     } else {
-        display.setTextSize(1);
-        display.setCursor(0, 54);
-        display.print("All Clear");
+      // Danger state (blink)
+      if (blinkState)
+        drawDangerX(laneX[i], laneY);
     }
 
-    display.display();
+    // Draw separator line between lanes
+    if (i < 2)
+      u8g2.drawLine(laneX[i] + 18, 14, laneX[i] + 18, 55);
+  }
+
+  u8g2.sendBuffer();
 }
 
-void showStartupScreen() {
-    display.clearDisplay();
-    display.setTextSize(2);
-    display.setCursor(20, 10);
-    display.println("SAIR");
-    display.setTextSize(1);
-    display.setCursor(10, 35);
-    display.println("Controller Ready");
-    display.setCursor(10, 50);
-    display.print("IP: ");
-    display.println(WiFi.localIP());
-    display.display();
-    delay(2000);
-}
+// -----------------------
+// When WebSocket receives a message
+// -----------------------
+void webSocketEvent(WStype_t type, uint8_t *payload, size_t length) {
 
-// ============== LED CONTROL ==============
-void initLEDs() {
-    pinMode(LED_RED_PIN, OUTPUT);
-    pinMode(LED_YELLOW_PIN, OUTPUT);
-    pinMode(LED_GREEN_PIN, OUTPUT);
-    pinMode(BUZZER_PIN, OUTPUT);
+  switch (type) {
+  case WStype_DISCONNECTED:
+    Serial.printf("[WSc] Disconnected!\n");
+    break;
 
-    // All off initially
-    digitalWrite(LED_RED_PIN, LOW);
-    digitalWrite(LED_YELLOW_PIN, LOW);
-    digitalWrite(LED_GREEN_PIN, LOW);
-    digitalWrite(BUZZER_PIN, LOW);
+  case WStype_CONNECTED:
+    Serial.printf("[WSc] Connected to: %s\n", payload);
+    break;
 
-    // Test sequence
-    digitalWrite(LED_RED_PIN, HIGH);
-    delay(200);
-    digitalWrite(LED_RED_PIN, LOW);
-    digitalWrite(LED_YELLOW_PIN, HIGH);
-    delay(200);
-    digitalWrite(LED_YELLOW_PIN, LOW);
-    digitalWrite(LED_GREEN_PIN, HIGH);
-    delay(200);
-    digitalWrite(LED_GREEN_PIN, LOW);
-}
+    case WStype_TEXT: {
+      Serial.printf("[WSc] Message received: %s\n", payload);
 
-void updateLEDs() {
-    if (accidentActive) {
-        // Accident - Red light
-        digitalWrite(LED_RED_PIN, HIGH);
-        digitalWrite(LED_YELLOW_PIN, LOW);
-        digitalWrite(LED_GREEN_PIN, LOW);
-    } else {
-        // Check if any lane blocked
-        bool anyBlocked = false;
-        for (int i = 0; i < 3; i++) {
-            if (laneStatus[i] == 0) {
-                anyBlocked = true;
-                break;
-            }
-        }
-
-        if (anyBlocked) {
-            // Some lanes blocked - Yellow
-            digitalWrite(LED_RED_PIN, LOW);
-            digitalWrite(LED_YELLOW_PIN, HIGH);
-            digitalWrite(LED_GREEN_PIN, LOW);
-        } else {
-            // All clear - Green
-            digitalWrite(LED_RED_PIN, LOW);
-            digitalWrite(LED_YELLOW_PIN, LOW);
-            digitalWrite(LED_GREEN_PIN, HIGH);
-        }
-    }
-}
-
-void alertBuzzer() {
-    // Short beep pattern for new accident
-    for (int i = 0; i < 3; i++) {
-        digitalWrite(BUZZER_PIN, HIGH);
-        delay(100);
-        digitalWrite(BUZZER_PIN, LOW);
-        delay(100);
-    }
-}
-
-// ============== HTTP HANDLERS ==============
-void handleRoot() {
-    String html = "<html><head><title>SAIR Controller</title></head><body>";
-    html += "<h1>SAIR Controller</h1>";
-    html += "<p>Status: " + String(accidentActive ? "ACCIDENT DETECTED" : "Normal") + "</p>";
-    html += "<p>Lane Status: ";
-    for (int i = 0; i < 3; i++) {
-        html += "L" + String(i+1) + "=" + String(laneStatus[i] ? "OK" : "BLOCKED") + " ";
-    }
-    html += "</p>";
-    html += "<p>Last Update: " + lastUpdate + "</p>";
-    html += "</body></html>";
-
-    server.send(200, "text/html", html);
-}
-
-void handleStatus() {
-    StaticJsonDocument<256> doc;
-    doc["accident"] = accidentActive;
-    doc["accident_lane"] = accidentLane;
-    doc["confidence"] = accidentConfidence;
-
-    JsonArray lanes = doc.createNestedArray("lanes");
-    for (int i = 0; i < 3; i++) {
-        lanes.add(laneStatus[i]);
-    }
-
-    doc["last_update"] = lastUpdate;
-
-    String response;
-    serializeJson(doc, response);
-    server.send(200, "application/json", response);
-}
-
-void handleStatusUpdate() {
-    if (server.hasArg("plain")) {
-        String body = server.arg("plain");
-        StaticJsonDocument<512> doc;
-        DeserializationError error = deserializeJson(doc, body);
-
-        if (error) {
-            server.send(400, "application/json", "{\"error\":\"Invalid JSON\"}");
+      DynamicJsonDocument doc(1024);
+      DeserializationError err = deserializeJson(doc, payload);
+      
+      if (!err) {
+        // --- Filter by Camera ID ---
+        const char* msg_camera = doc["camera_id"];
+        if (msg_camera) {
+          // Robust comparison (case-insensitive if needed)
+          if (assigned_camera && strcasecmp(msg_camera, assigned_camera) != 0) {
+            Serial.printf("[DEBUG] Ignoring message for OTHER camera: %s (I am: %s)\n", msg_camera, assigned_camera);
             return;
+          }
+        } else if (!doc.containsKey("lane")) {
+          // Ignore dashboard messages that don't have lane data
+          Serial.println("[DEBUG] Ignoring dashboard-only event (no lane info)");
+          return;
         }
 
-        bool wasAccident = accidentActive;
+        int lane   = doc["lane"];
+        String st  = doc["status"];
 
-        // Update accident status
-        if (doc.containsKey("accident")) {
-            accidentActive = doc["accident"];
+        if (lane >= 1 && lane <= 3) {
+          if (st == "danger") {
+            laneState[lane-1] = STATE_DANGER; 
+            Serial.printf("[WSc] Lane %d -> DANGER (X)\n", lane);
+          } else if (st == "normal") {
+            laneState[lane-1] = STATE_NORMAL;
+            Serial.printf("[WSc] Lane %d -> NORMAL (Arrow)\n", lane);
+          }
+        } else {
+          Serial.printf("[DEBUG] Invalid lane index received: %d (Expected 1-3)\n", lane);
         }
-        if (doc.containsKey("lane")) {
-            accidentLane = doc["lane"];
-        }
-        if (doc.containsKey("confidence")) {
-            accidentConfidence = doc["confidence"];
-        }
-        if (doc.containsKey("timestamp")) {
-            lastUpdate = doc["timestamp"].as<String>();
-        }
-
-        // Alert if new accident
-        if (accidentActive && !wasAccident) {
-            alertBuzzer();
-        }
-
-        // Update lane status based on accident
-        if (accidentActive && accidentLane >= 1 && accidentLane <= 3) {
-            laneStatus[accidentLane - 1] = 0;  // Block accident lane
-        }
-
-        updateDisplay();
-        updateLEDs();
-
-        server.send(200, "application/json", "{\"status\":\"ok\"}");
-    } else {
-        server.send(400, "application/json", "{\"error\":\"No body\"}");
-    }
-}
-
-void handleLanesUpdate() {
-    if (server.hasArg("plain")) {
-        String body = server.arg("plain");
-        StaticJsonDocument<256> doc;
-        DeserializationError error = deserializeJson(doc, body);
-
-        if (error) {
-            server.send(400, "application/json", "{\"error\":\"Invalid JSON\"}");
-            return;
-        }
-
-        // Update lane status
-        if (doc.containsKey("lanes")) {
-            JsonObject lanes = doc["lanes"];
-            for (int i = 1; i <= 3; i++) {
-                String key = String(i);
-                if (lanes.containsKey(key)) {
-                    String status = lanes[key].as<String>();
-                    laneStatus[i-1] = (status == "normal") ? 1 : 0;
-                }
-            }
-        }
-
-        if (doc.containsKey("timestamp")) {
-            lastUpdate = doc["timestamp"].as<String>();
-        }
-
-        // Check if any accidents
-        accidentActive = false;
-        for (int i = 0; i < 3; i++) {
-            if (laneStatus[i] == 0) {
-                accidentActive = true;
-                accidentLane = i + 1;
-                break;
-            }
-        }
-
-        updateDisplay();
-        updateLEDs();
-
-        server.send(200, "application/json", "{\"status\":\"ok\"}");
-    } else {
-        server.send(400, "application/json", "{\"error\":\"No body\"}");
-    }
-}
-
-void handleClear() {
-    // Clear all alerts
-    accidentActive = false;
-    accidentLane = 0;
-    accidentConfidence = 0;
-    for (int i = 0; i < 3; i++) {
-        laneStatus[i] = 1;
+      } else {
+        Serial.printf("[WSc] JSON Parse failed: %s\n", err.c_str());
+      }
+      break;
     }
 
-    updateDisplay();
-    updateLEDs();
+  case WStype_BIN:
+    Serial.printf("[WSc] Received binary, length: %u\n", length);
+    break;
 
-    server.send(200, "application/json", "{\"status\":\"cleared\"}");
+  case WStype_ERROR:
+    Serial.printf("[WSc] Error occurred!\n");
+    break;
+  }
 }
 
-// ============== SETUP ==============
+// -----------------------
+// Setup
+// -----------------------
 void setup() {
-    Serial.begin(115200);
-    Serial.println("\n\nSAIR Controller Starting...");
+  Serial.begin(115200);
+  delay(1000);
 
-    // Initialize I2C for OLED
-    Wire.begin();
+  Serial.println("\nSAIR Controller Starting...");
 
-    // Initialize display
-    initDisplay();
+  // Init Display
+  u8g2.begin();
+  u8g2.clearBuffer();
+  u8g2.setFont(u8g2_font_6x10_tf);
+  u8g2.drawStr(0, 10, "Connecting WiFi...");
+  u8g2.sendBuffer();
 
-    // Initialize LEDs
-    initLEDs();
+  // WiFi
+  WiFi.begin(ssid, password);
+  Serial.print("Connecting to WiFi");
 
-    // Connect to WiFi
-    WiFi.begin(ssid, password);
-    Serial.print("Connecting to WiFi");
+  int attempts = 0;
+  while (WiFi.status() != WL_CONNECTED && attempts < 30) {
+    Serial.print(".");
+    delay(600);
+    attempts++;
+  }
 
-    display.clearDisplay();
-    display.setCursor(0, 0);
-    display.println("Connecting WiFi...");
-    display.display();
-
-    int attempts = 0;
-    while (WiFi.status() != WL_CONNECTED && attempts < 30) {
-        delay(500);
-        Serial.print(".");
-        attempts++;
-    }
-
-    if (WiFi.status() != WL_CONNECTED) {
-        Serial.println("\nWiFi connection failed!");
-        display.println("WiFi Failed!");
-        display.display();
-        return;
-    }
-
-    Serial.println();
-    Serial.println("WiFi connected!");
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.println("\nWiFi connected!");
     Serial.print("IP Address: ");
     Serial.println(WiFi.localIP());
 
-    // Setup HTTP server routes
-    server.on("/", handleRoot);
-    server.on("/status", HTTP_GET, handleStatus);
-    server.on("/status", HTTP_POST, handleStatusUpdate);
-    server.on("/lanes", HTTP_POST, handleLanesUpdate);
-    server.on("/clear", HTTP_POST, handleClear);
+    u8g2.clearBuffer();
+    u8g2.drawStr(0, 10, "WiFi Connected");
+    u8g2.drawStr(0, 25, WiFi.localIP().toString().c_str());
+    u8g2.sendBuffer();
+    delay(2000);
+  } else {
+    Serial.println("\nWiFi connection failed!");
+    u8g2.clearBuffer();
+    u8g2.drawStr(0, 10, "WiFi FAILED!");
+    u8g2.sendBuffer();
+  }
 
-    // Enable CORS
-    server.enableCORS(true);
-
-    server.begin();
-    Serial.println("HTTP server started");
-
-    // Show startup screen
-    showStartupScreen();
-
-    // Initial display update
-    updateDisplay();
-    updateLEDs();
-
-    Serial.println("\n========================================");
-    Serial.println("SAIR Controller Ready");
-    Serial.printf("IP: %s\n", WiFi.localIP().toString().c_str());
-    Serial.println("Endpoints:");
-    Serial.println("  GET  /        - Web interface");
-    Serial.println("  GET  /status  - Get current status");
-    Serial.println("  POST /status  - Update accident status");
-    Serial.println("  POST /lanes   - Update lane status");
-    Serial.println("  POST /clear   - Clear all alerts");
-    Serial.println("========================================\n");
+  // WebSocket connect
+  webSocket.begin(ws_host, ws_port, ws_path);
+  webSocket.onEvent(webSocketEvent);
+  webSocket.setReconnectInterval(2000);
 }
 
-// ============== LOOP ==============
+// -----------------------
+// Loop
+// -----------------------
 void loop() {
-    server.handleClient();
+  webSocket.loop();
 
-    // Check WiFi connection
-    static unsigned long lastCheck = 0;
-    if (millis() - lastCheck > 10000) {  // Every 10 seconds
-        lastCheck = millis();
-        if (WiFi.status() != WL_CONNECTED) {
-            Serial.println("WiFi disconnected, reconnecting...");
-            WiFi.reconnect();
-        }
-    }
+  // Blink animation
+  unsigned long now = millis();
+  if (now - lastBlink > blinkInterval) {
+    blinkState = !blinkState;
+    lastBlink = now;
+  }
 
-    // Blink red LED if accident active
-    static unsigned long lastBlink = 0;
-    if (accidentActive && millis() - lastBlink > 500) {
-        lastBlink = millis();
-        digitalWrite(LED_RED_PIN, !digitalRead(LED_RED_PIN));
-    }
-
-    delay(10);
+  drawLanes();
 }

@@ -78,6 +78,20 @@ async def create_incident(incident: IncidentCreate, request: Request):
          pass
 
     data = incident.model_dump()
+    
+    # Auto-populate metadata from camera config
+    camera = deps.db.get_camera(incident.camera_id)
+    if camera:
+        data["camera_name"] = camera.get("name")
+        data["camera_location"] = camera.get("location")
+        data["latitude"] = camera.get("latitude")
+        data["longitude"] = camera.get("longitude")
+        
+        # Merge existing metadata if any
+        if data.get("metadata") is None:
+            data["metadata"] = {}
+        data["metadata"]["camera_location"] = camera.get("location")
+
     incident_id = deps.db.log_incident(data)
     
     if not incident_id:
@@ -89,12 +103,24 @@ async def create_incident(incident: IncidentCreate, request: Request):
         "data": {**data, "id": incident_id}
     })
 
+    # Also broadcast for ESP32 Hardware (flat format)
+    # Use incident model attributes directly (Pydantic models don't have .get())
+    await deps.manager.broadcast({
+        "camera_id": incident.camera_id,
+        "lane": incident.lane,
+        "status": "danger"
+    })
+
     return {"status": "success", "id": incident_id}
 
 
 @router.post("/incidents/{incident_id}/resolve", dependencies=[Depends(verify_token)])
 async def resolve_incident(incident_id: int):
     """Mark an incident as resolved."""
+    # Fetch incident to get camera/lane before resolution
+    incidents = deps.db.get_incidents(limit=100)
+    incident_to_resolve = next((row_to_dict(i) for i in incidents if row_to_dict(i).get("id") == incident_id), None)
+
     success = deps.db.resolve_incident(incident_id)
     if not success:
         raise HTTPException(status_code=404, detail="Incident not found")
@@ -102,5 +128,14 @@ async def resolve_incident(incident_id: int):
     await deps.manager.broadcast(
         {"type": "incident_resolved", "data": {"id": incident_id}}
     )
+
+    # Also broadcast for ESP32 Hardware (flat format) to CLEAR status
+    if incident_to_resolve:
+        # Note: incidents stored in DB use human-friendly lane numbers from the engine
+        await deps.manager.broadcast({
+            "camera_id": incident_to_resolve.get("camera_id"),
+            "lane": incident_to_resolve.get("lane"),
+            "status": "normal"
+        })
 
     return {"status": "success"}

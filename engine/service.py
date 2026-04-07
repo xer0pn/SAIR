@@ -285,10 +285,11 @@ class CameraProcessor(threading.Thread):
         if self.lane_polygons:
             logger.info(f"[{self.camera_id}] Registering {len(self.lane_polygons)} lanes as 'Normal'...")
             for i in range(len(self.lane_polygons)):
+                lane_num = i + 1
                 try:
-                    self.http_client.post(f"/cameras/{self.camera_id}/lanes/{i+1}/status?status=normal")
+                    self.http_client.post(f"/cameras/{self.camera_id}/lanes/{lane_num}/status?status=normal")
                 except Exception as e:
-                    logger.error(f"[{self.camera_id}] Initial lane sync failed: {e}")
+                    logger.error(f"[{self.camera_id}] Initial lane sync failed for Lane {lane_num}: {e}")
 
         try:
             # Prepare incident payload helper

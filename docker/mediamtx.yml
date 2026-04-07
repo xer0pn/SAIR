@@ -48,3 +48,24 @@ paths:
     runOnDemand: ffmpeg -re -stream_loop -1 -i "/app/tests/test_videos/cars6.mp4" -vf scale=854:480 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/camera6
     runOnDemandRestart: yes
     runOnDemandCloseAfter: 10s
+
+  # CAM-CAM_CAR_ACCIDENT: Car Accident video
+  cam_car_accident:
+    source: publisher
+    runOnDemand: ffmpeg -re -stream_loop -1 -i "/app/tests/test_videos/Car Accident.mp4" -vf scale=854:480 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/cam_car_accident
+    runOnDemandRestart: yes
+    runOnDemandCloseAfter: 10s
+
+  # CAM-CAM_CAR_STOP_V2: Car Stop v2 video
+  cam_car_stop_v2:
+    source: publisher
+    runOnDemand: ffmpeg -re -stream_loop -1 -i "/app/tests/test_videos/Car_Stop_v2.mp4" -vf scale=854:480 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/cam_car_stop_v2
+    runOnDemandRestart: yes
+    runOnDemandCloseAfter: 10s
+
+  # CAM-CAM_SUDDEN_STOP: Normal & Sudden Stop video
+  cam_sudden_stop:
+    source: publisher
+    runOnDemand: ffmpeg -re -stream_loop -1 -i "/app/tests/test_videos/Cars_Normal_&_Sudden stop.mp4" -vf scale=854:480 -c:v libx264 -preset ultrafast -tune zerolatency -g 15 -keyint_min 15 -sc_threshold 0 -b:v 800k -an -f rtsp rtsp://localhost:8554/cam_sudden_stop
+    runOnDemandRestart: yes
+    runOnDemandCloseAfter: 10s

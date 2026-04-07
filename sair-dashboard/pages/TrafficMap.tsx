@@ -11,11 +11,11 @@ import { AddCameraModal } from '../components/AddCameraModal';
 import { AddSignalModal } from '../components/AddSignalModal';
 import { TrafficCone, Zap, MousePointer2, Loader2 } from 'lucide-react';
 
-// Coordinates for Riyadh Center
-const RIYADH_CENTER = [24.7136, 46.6753];
+// Coordinates for Riyadh Center (SAIR Intersection)
+const RIYADH_CENTER = [24.700521, 46.687775];
 
 // Custom Marker Icon Generator
-const createCustomIcon = (status: CameraStatus) => {
+const createCustomIcon = (status: CameraStatus, name: string) => {
   let colorClass = '';
   switch (status) {
     case CameraStatus.ONLINE: colorClass = 'text-yellow-400 border-yellow-400 bg-black'; break;
@@ -24,18 +24,27 @@ const createCustomIcon = (status: CameraStatus) => {
     default: colorClass = 'text-slate-400 border-slate-400';
   }
 
+  // Extract a short label (e.g., "CAM 1") from the name
+  const labelMatch = name.match(/Camera \d+/i);
+  const label = labelMatch ? labelMatch[0].toUpperCase().replace('CAMERA ', 'CAM ') : name.substring(0, 8);
+
   // We use L.divIcon to render HTML as the marker
   return L.divIcon({
     className: 'custom-marker',
     html: `
-      <div class="w-8 h-8 rounded-full border-2 flex items-center justify-center shadow-lg ${colorClass} backdrop-blur-sm transition-transform hover:scale-125">
-        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 8-6 4 6 4V8Z"/><rect x="2" y="6" width="14" height="12" rx="2" ry="2"/></svg>
+      <div class="flex flex-col items-center group">
+        <div class="w-9 h-9 rounded-full border-2 flex items-center justify-center shadow-lg ${colorClass} backdrop-blur-sm transition-all duration-300 group-hover:scale-110 group-hover:shadow-yellow-400/20">
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 8-6 4 6 4V8Z"/><rect x="2" y="6" width="14" height="12" rx="2" ry="2"/></svg>
+        </div>
+        <div class="mt-1 px-2 py-0.5 bg-black/90 backdrop-blur-md border border-white/10 rounded flex items-center justify-center shadow-2xl opacity-90 group-hover:opacity-100 group-hover:border-yellow-400/30 transition-all">
+          <span class="text-[9px] font-black text-white tracking-tighter whitespace-nowrap">${label}</span>
+        </div>
+        ${status === CameraStatus.ONLINE ? '<span class="absolute top-0 right-1/2 translate-x-5 -mt-1 flex h-3.5 w-3.5"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-yellow-400 opacity-75"></span><span class="relative inline-flex rounded-full h-3.5 w-3.5 bg-yellow-400 border border-black/50"></span></span>' : ''}
       </div>
-      ${status === CameraStatus.ONLINE ? '<span class="absolute top-0 right-0 -mt-1 -mr-1 flex h-3 w-3"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-yellow-400 opacity-75"></span><span class="relative inline-flex rounded-full h-3 w-3 bg-yellow-400"></span></span>' : ''}
     `,
-    iconSize: [32, 32],
-    iconAnchor: [16, 16],
-    popupAnchor: [0, -20]
+    iconSize: [60, 60],
+    iconAnchor: [30, 20], // Anchor near the top-center of the icon
+    popupAnchor: [0, -25]
   });
 };
 
@@ -86,19 +95,6 @@ export const TrafficMap: React.FC = () => {
 
 
   const MapEvents = () => {
-    const map = useMap();
-
-    // Effect to fit bounds when cameras change (optional)
-    React.useEffect(() => {
-      if (cameras.length > 0) {
-        const bounds = L.latLngBounds(cameras.map(c => [c.coordinates.lat, c.coordinates.lng]));
-        if (signals.length > 0) {
-          signals.forEach(s => bounds.extend([s.coordinates.lat, s.coordinates.lng]));
-        }
-        // map.fitBounds(bounds, { padding: [50, 50] }); // Maybe too aggressive
-      }
-    }, [cameras, signals, map]);
-
     useMapEvents({
       mousemove: (e) => {
         setMouseCoords(e.latlng);
@@ -161,7 +157,7 @@ export const TrafficMap: React.FC = () => {
       <div className="flex-1 w-full rounded-3xl overflow-hidden glass-panel relative border border-white/10 shadow-2xl">
         <MapContainer
           center={RIYADH_CENTER as L.LatLngExpression}
-          zoom={12}
+          zoom={16}
           scrollWheelZoom={true}
           className="h-full w-full bg-[#050505]"
           zoomControl={false}
@@ -178,7 +174,7 @@ export const TrafficMap: React.FC = () => {
             <Marker
               key={cam.id}
               position={[cam.coordinates.lat, cam.coordinates.lng]}
-              icon={createCustomIcon(cam.status)}
+              icon={createCustomIcon(cam.status, cam.name)}
             >
               <Popup className="glass-popup">
                 <div className="min-w-[200px]">
@@ -360,12 +356,12 @@ export const TrafficMap: React.FC = () => {
               </div>
               <div className="flex space-x-5">
                 <div className="flex flex-col">
-                  <span className="text-[9px] text-slate-500 uppercase font-bold tracking-wider leading-none mb-1">Latitude</span>
+                  <span className="text-[9px] text-slate-500 uppercase font-bold tracking-wider leading-none mb-1">Lat</span>
                   <span className="text-xs text-white font-mono font-bold">{mouseCoords.lat.toFixed(6)}</span>
                 </div>
                 <div className="w-px h-8 bg-white/10" />
                 <div className="flex flex-col">
-                  <span className="text-[9px] text-slate-500 uppercase font-bold tracking-wider leading-none mb-1">Longitude</span>
+                  <span className="text-[9px] text-slate-500 uppercase font-bold tracking-wider leading-none mb-1">Lng</span>
                   <span className="text-xs text-white font-mono font-bold">{mouseCoords.lng.toFixed(6)}</span>
                 </div>
               </div>

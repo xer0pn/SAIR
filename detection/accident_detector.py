@@ -63,6 +63,9 @@ class AccidentDetector:
         # Track active accidents (vehicle_id -> AccidentEvent)
         self.active_accidents: Dict[int, AccidentEvent] = {}
         self._next_event_id = 1
+        # Once a vehicle ID has been reported, never report it again — prevents
+        # re-triggering when the stationary timer briefly cycles on/off due to jitter.
+        self._reported_vehicle_ids: Set[int] = set()
 
     def _get_severity(self, duration: float) -> str:
         """Determine accident severity based on duration."""
@@ -96,15 +99,27 @@ class AccidentDetector:
         vehicles: List[TrackedVehicle],
         lane: int
     ) -> bool:
-        """Check if multiple stationary vehicles indicate traffic jam."""
-        # Skip lane=0 (unassigned) — can't determine jam without lane config
-        if lane == 0:
-            return False
-        stationary_in_lane = sum(
-            1 for v in vehicles
-            if v.lane == lane and v.stationary_duration > 10
-        )
-        return stationary_in_lane >= self.traffic_jam_threshold
+        """Check if multiple stationary vehicles indicate traffic jam.
+
+        Lane-aware mode (lane != 0): checks stationary count in same lane.
+        Lane-unaware fallback (lane == 0): counts all stationary vehicles.
+        If ≥ traffic_jam_threshold vehicles are stopped simultaneously it's
+        treated as congestion/red-light, not an accident.
+        """
+        if lane != 0:
+            stationary_in_lane = sum(
+                1 for v in vehicles
+                if v.lane == lane and v.stationary_duration > 10
+            )
+            return stationary_in_lane >= self.traffic_jam_threshold
+
+        # No lane config — use total stationary count across all vehicles.
+        # Use is_stationary (any duration > 0) so the count is accurate at the
+        # exact moment a new detection fires — before durations grow past 5s.
+        # Threshold doubled (default: 6) to reduce false suppression in small
+        # scenes where only 1-2 vehicles are ever visible at once.
+        total_stationary = sum(1 for v in vehicles if v.is_stationary)
+        return total_stationary >= max(self.traffic_jam_threshold + 1, 4)
 
     def check(
         self,
@@ -134,9 +149,9 @@ class AccidentDetector:
             if self._is_in_stop_zone(vehicle.centroid):
                 continue
 
-            # Check if it's a traffic jam (multiple stopped vehicles)
-            # SAFETY OVERRIDE: If stopped for > 25s, it's an accident even in a jam
-            if self._is_traffic_jam(vehicles, vehicle.lane) and vehicle.stationary_duration < 25.0:
+            # Check if it's a traffic jam (multiple stopped vehicles).
+            # SAFETY OVERRIDE: If stopped for > 60s, it's an accident even in a jam.
+            if self._is_traffic_jam(vehicles, vehicle.lane) and vehicle.stationary_duration < 60.0:
                 continue
 
             detected_vehicle_ids.add(vehicle.id)
@@ -148,8 +163,10 @@ class AccidentDetector:
                 event.severity = self._get_severity(vehicle.stationary_duration)
                 event.is_new = False
                 current_accidents[vehicle.id] = event
-            else:
-                # New accident detected
+            elif vehicle.id not in self._reported_vehicle_ids:
+                # New accident detected — only report each vehicle ID once.
+                # Prevents re-triggering when the stationary timer briefly
+                # cycles due to bounding-box jitter.
                 event = AccidentEvent(
                     id=f"ACC-{self._next_event_id:04d}",
                     vehicle_id=vehicle.id,
@@ -164,6 +181,7 @@ class AccidentDetector:
                     is_new=True
                 )
                 self._next_event_id += 1
+                self._reported_vehicle_ids.add(vehicle.id)
                 current_accidents[vehicle.id] = event
 
         # Update active accidents

@@ -662,6 +662,12 @@ async def get_camera_stream_proxy(camera_id: str):
     if not camera:
         raise HTTPException(status_code=404, detail="Camera not found")
 
+    # Wait up to 3 seconds for the first frame to appear in the buffer if engine is active
+    for _ in range(30):
+        if camera_id in frame_buffer:
+            break
+        await asyncio.sleep(0.1)
+
     if camera_id in frame_buffer:
         return StreamingResponse(
             generate_buffered_stream(camera_id),

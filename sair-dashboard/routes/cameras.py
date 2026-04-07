@@ -276,12 +276,19 @@ async def update_camera_lane_status(
         raise HTTPException(status_code=500, detail="Failed to update lane status")
 
     # Broadcast to dashboards
+    await deps.manager.broadcast(
+        {"type": "lane_status_updated", "data": {"camera_id": camera_id, "lane": lane_index, "status": status}}
+    )
+
+    # Also broadcast for ESP32 Hardware (flat format)
+    # lane_index from service.py is already 1-based (1, 2, 3)
     await deps.manager.broadcast({
-        "type": "lane_status_changed",
-        "data": {"camera_id": camera_id, "lane": lane_index, "status": status}
+        "camera_id": camera_id,
+        "lane": lane_index,
+        "status": "danger" if status == "blocked" else "normal"
     })
     
-    return {"status": "success", "camera_id": camera_id, "lane": lane_index, "new_status": status}
+    return {"status": "success", "camera_id": camera_id, "lane": lane_index + 1, "new_status": status}
 
 
 @router.patch("/cameras/{camera_id}/processing", dependencies=[Depends(verify_token)])

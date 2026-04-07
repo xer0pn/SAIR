@@ -55,6 +55,11 @@ class TrackedVehicle:
     age: int = 0
     lost_frames: int = 0  # Frames tracked but not detected
 
+    # Consecutive frames where _is_stationary returned False.
+    # stationary_since is only cleared after 5 consecutive misses so that
+    # short YOLO jitter bursts don't reset the stationary timer.
+    stationary_miss_count: int = 0
+
     # Segmentation mask aligned to the full frame (None for bbox-only models).
     # Shape: (frame_H, frame_W), dtype uint8.
     mask: Optional[np.ndarray] = field(default=None, repr=False)
@@ -110,36 +115,51 @@ class ByteTrackVehicleTracker:
     def __init__(
         self,
         track_activation_threshold: float = 0.2,
-        lost_track_buffer: int = 10,
+        lost_track_buffer: int = 15,
         minimum_matching_threshold: float = 0.8,
         frame_rate: int = 30,
         movement_threshold: float = 25.0,
-        stationary_check_frames: int = 10
+        stationary_check_frames: int = 10,
+        minimum_consecutive_frames: int = 3,
     ):
         """Initialize ByteTrack vehicle tracker.
 
         Args:
             track_activation_threshold: Confidence threshold to create new tracks.
-                                       Lower = more sensitive to occluded vehicles.
             lost_track_buffer: Frames to keep track alive without detection.
-                              Higher = better occlusion handling in congestion.
+                               15 frames = 0.5s at 30fps — eliminates ghost boxes
+                               while still handling brief occlusions.
             minimum_matching_threshold: IoU threshold for track-detection association.
             frame_rate: Expected video frame rate for internal calculations.
-            movement_threshold: Pixels of movement below which vehicle is stationary.
-            stationary_check_frames: Number of frames to analyze for movement.
+            movement_threshold: BASE pixel threshold for stationary detection.
+                                Scaled by bounding box size at runtime so far
+                                (small box) vehicles get a proportionally lower
+                                threshold — prevents misclassifying distant cars
+                                as stationary just because they move few pixels.
+            stationary_check_frames: Number of frames to analyse for movement.
+            minimum_consecutive_frames: Track must appear in this many consecutive
+                                        frames before being emitted. Eliminates
+                                        1-2 frame ghost tracks from noise.
         """
         # Initialize Supervision ByteTrack
         self._init_params = dict(
             track_activation_threshold=track_activation_threshold,
             lost_track_buffer=lost_track_buffer,
             minimum_matching_threshold=minimum_matching_threshold,
-            frame_rate=frame_rate
+            frame_rate=frame_rate,
+            minimum_consecutive_frames=minimum_consecutive_frames,
         )
         self.byte_tracker = sv.ByteTrack(**self._init_params)
 
         # Stationary detection parameters
-        self.movement_threshold = movement_threshold
+        self.movement_threshold = movement_threshold   # base value, scaled per box
         self.stationary_check_frames = stationary_check_frames
+
+        # Reference box width for depth-normalised movement threshold.
+        # A vehicle at "mid-range" in a typical 640px-wide frame is ~80px wide.
+        # Vehicles smaller than this (farther away) get a lower threshold so
+        # they don't get falsely classified as stationary.
+        self._ref_box_width = 80.0
 
         # Internal state for maintaining TrackedVehicle objects
         # Maps ByteTrack tracker_id -> TrackedVehicle
@@ -150,41 +170,91 @@ class ByteTrackVehicleTracker:
 
         # Track statistics
         self._total_tracks_created = 0
-        
+
         # Frame boundaries for entry/exit detection
         self.frame_width = 640
         self.frame_height = 480
         self.exit_margin = 10  # pixels from edge to consider "exited"
 
+        # Stationary position memory — when a stationary track is lost (occlusion),
+        # save its centroid and stationary_since so a new track at the same spot
+        # can inherit the timer.  Fixes the "rear car occlusion" problem where a
+        # car behind the accident vehicle loses its track and resets the timer.
+        # Key: (cx, cy) tuple; Value: {'stationary_since': float, 'expires': float}
+        self._stationary_memory: Dict[tuple, dict] = {}
+        self._stationary_memory_ttl = 4.0  # seconds to keep a saved position
+
     def _distance(self, p1: Tuple[float, float], p2: Tuple[float, float]) -> float:
         """Calculate Euclidean distance between two points."""
         return np.sqrt((p1[0] - p2[0])**2 + (p1[1] - p2[1])**2)
 
+    def _scaled_movement_threshold(self, vehicle: TrackedVehicle) -> float:
+        """Return movement threshold scaled by bounding-box width (depth proxy).
+
+        A small box means the vehicle is far away — it moves fewer pixels per
+        frame even at speed.  Scaling down the threshold prevents classifying
+        distant moving cars as stationary.
+
+        Scale = box_width / ref_width, clamped to [0.3, 2.0] so the threshold
+        never collapses to near-zero for tiny detections or balloons for huge ones.
+        """
+        box_w = max(vehicle.bbox[2] - vehicle.bbox[0], 1)
+        scale = max(0.3, min(2.0, box_w / self._ref_box_width))
+        return self.movement_threshold * scale
+
+    def _smooth_centroid(self, vehicle: TrackedVehicle) -> tuple:
+        """Return a rolling-average centroid over the last few frames.
+
+        YOLO bounding boxes jitter 5–70 px even on a stationary vehicle.
+        Averaging over the last 5 centroids absorbs outlier jumps so they
+        don't reset the stationary timer incorrectly.
+        """
+        history = vehicle.previous_centroids[-4:] + [vehicle.centroid]
+        xs = [p[0] for p in history]
+        ys = [p[1] for p in history]
+        return (int(sum(xs) / len(xs)), int(sum(ys) / len(ys)))
+
     def _is_stationary(self, vehicle: TrackedVehicle) -> bool:
         """Check if vehicle movement indicates it's stationary.
 
-        Analyzes the last N centroid positions to determine if the vehicle
-        has moved significantly. A vehicle is stationary if:
-        1. Total displacement over N frames is below threshold
-        2. No single frame-to-frame jump exceeds half the threshold
+        Uses smoothed (averaged) centroids to absorb YOLO box jitter, and a
+        depth-normalised threshold so far (small-box) vehicles aren't falsely
+        flagged as stationary just because they move few pixels per frame.
         """
         if len(vehicle.previous_centroids) < self.stationary_check_frames - 1:
             return False
 
-        # Get recent centroid history + current centroid
-        recent = vehicle.previous_centroids[-(self.stationary_check_frames - 1):] + [vehicle.centroid]
+        # Build smoothed centroid history to eliminate outlier YOLO box jumps
+        all_centroids = vehicle.previous_centroids + [vehicle.centroid]
+        smoothed = []
+        window = 5
+        for i in range(-(self.stationary_check_frames), 0):
+            slice_ = all_centroids[max(0, len(all_centroids) + i - window): len(all_centroids) + i]
+            if slice_:
+                xs = [p[0] for p in slice_]
+                ys = [p[1] for p in slice_]
+                smoothed.append((sum(xs) / len(xs), sum(ys) / len(ys)))
 
-        # Check total displacement from first to last position
-        total_movement = self._distance(recent[0], recent[-1])
-        if total_movement > self.movement_threshold:
+        smoothed.append(self._smooth_centroid(vehicle))
+
+        if len(smoothed) < 2:
             return False
 
-        # Also check max movement between consecutive frames
-        for i in range(1, len(recent)):
-            if self._distance(recent[i], recent[i-1]) > self.movement_threshold / 2:
-                return False
+        # Use depth-normalised threshold: scales with box size so distant
+        # (small-box) vehicles require proportionally less pixel movement
+        # to be considered genuinely moving.
+        threshold = self._scaled_movement_threshold(vehicle)
 
-        return True
+        # Sticky stationary: once a vehicle has been stationary for >2s, require
+        # 1.5x more movement to reset the timer. YOLO jitter (~5-70px) on already-
+        # stopped vehicles (e.g. rear car in a pile-up) won't clear the clock.
+        if vehicle.stationary_since is not None:
+            already_stationary = time.time() - vehicle.stationary_since
+            if already_stationary > 2.0:
+                threshold *= 1.5
+
+        total_movement = self._distance(smoothed[0], smoothed[-1])
+        return total_movement <= threshold
 
     def _detections_to_supervision(self, detections: List[Detection]) -> sv.Detections:
         """Convert our Detection objects to Supervision Detections format.
@@ -338,17 +408,30 @@ class ByteTrackVehicleTracker:
                     vehicle.hit_streak += 1
                     vehicle.age += 1
 
-                    # Check stationary status
+                    # Check stationary status.
+                    # Require 5 consecutive non-stationary frames before clearing
+                    # the timer — short YOLO jitter bursts don't reset it.
+                    # When the timer IS cleared, save position memory immediately
+                    # so a nearby new track can inherit the stationary_since even
+                    # if this track later dies with stationary_since=None.
                     if self._is_stationary(vehicle):
+                        vehicle.stationary_miss_count = 0
                         if vehicle.stationary_since is None:
                             vehicle.stationary_since = current_time
                     else:
-                        vehicle.stationary_since = None
+                        vehicle.stationary_miss_count += 1
+                        if vehicle.stationary_miss_count >= 5:
+                            if vehicle.stationary_since is not None:
+                                self._stationary_memory[vehicle.centroid] = {
+                                    'stationary_since': vehicle.stationary_since,
+                                    'expires': current_time + self._stationary_memory_ttl,
+                                }
+                            vehicle.stationary_since = None
 
                 else:
                     # Create new tracked vehicle
                     self._total_tracks_created += 1
-                    self.vehicles[tracker_id] = TrackedVehicle(
+                    new_vehicle = TrackedVehicle(
                         id=tracker_id,
                         centroid=centroid,
                         bbox=bbox,
@@ -360,6 +443,26 @@ class ByteTrackVehicleTracker:
                         hit_streak=1,
                         age=1
                     )
+
+                    # Stationary memory inheritance — if a stationary track was
+                    # recently lost at this position (occlusion), inherit its timer
+                    # so the stationary clock never resets during brief disappearances.
+                    scale = max(0.3, min(2.0, max(bbox[2]-bbox[0], 1) / self._ref_box_width))
+                    inherit_radius = self.movement_threshold * scale * 2
+                    best_match = None
+                    best_dist = float('inf')
+                    for saved_pos, mem in list(self._stationary_memory.items()):
+                        if current_time > mem['expires']:
+                            del self._stationary_memory[saved_pos]
+                            continue
+                        d = self._distance(centroid, saved_pos)
+                        if d < inherit_radius and d < best_dist:
+                            best_dist = d
+                            best_match = mem
+                    if best_match is not None:
+                        new_vehicle.stationary_since = best_match['stationary_since']
+
+                    self.vehicles[tracker_id] = new_vehicle
                     self._class_map[tracker_id] = class_name
 
         # Handle vehicles not seen this frame + boundary exit detection
@@ -377,9 +480,16 @@ class ByteTrackVehicleTracker:
                         del self._class_map[vehicle_id]
                     continue
 
-                # Remove any vehicle not seen for more than 2 seconds
+                # Remove vehicles not seen for more than 1.5s.
                 time_since_seen = current_time - vehicle.last_seen
-                if time_since_seen > 2.0:
+                if time_since_seen > 1.5:
+                    # Save position memory if this was a stationary vehicle so
+                    # a new track appearing at the same spot can inherit the timer.
+                    if vehicle.stationary_since is not None:
+                        self._stationary_memory[vehicle.centroid] = {
+                            'stationary_since': vehicle.stationary_since,
+                            'expires': current_time + self._stationary_memory_ttl,
+                        }
                     del self.vehicles[vehicle_id]
                     if vehicle_id in self._class_map:
                         del self._class_map[vehicle_id]
@@ -427,9 +537,10 @@ def create_tracker(config: Dict = None) -> "ByteTrackVehicleTracker":
     config = config or {}
     return ByteTrackVehicleTracker(
         track_activation_threshold=config.get("track_activation_threshold", 0.2),
-        lost_track_buffer=config.get("lost_track_buffer", 10),
+        lost_track_buffer=config.get("lost_track_buffer", 15),
         minimum_matching_threshold=config.get("minimum_matching_threshold", 0.8),
         frame_rate=config.get("frame_rate", 30),
         movement_threshold=config.get("movement_threshold", 25.0),
-        stationary_check_frames=config.get("stationary_check_frames", 10)
+        stationary_check_frames=config.get("stationary_check_frames", 10),
+        minimum_consecutive_frames=config.get("minimum_consecutive_frames", 3),
     )
