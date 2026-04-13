@@ -1,0 +1,21 @@
+/Users/samibadrani/Library/Mobile Documents/iCloud~md~obsidian/Documents/MemoryCloud/memory/academic/semester_7_fall_2025/graduation_project/sair_project/esp32_firmware/esp32_controller/controller_main/controller_main.ino: In function 'void webSocketEvent(WStype_t, uint8_t*, size_t)':
+/Users/samibadrani/Library/Mobile Documents/iCloud~md~obsidian/Documents/MemoryCloud/memory/academic/semester_7_fall_2025/graduation_project/sair_project/esp32_firmware/esp32_controller/controller_main/controller_main.ino:155:33: error: 'STATE_DANGER' was not declared in this scope
+  155 |             laneState[lane-1] = STATE_DANGER;
+      |                                 ^~~~~~~~~~~~
+/Users/samibadrani/Library/Mobile Documents/iCloud~md~obsidian/Documents/MemoryCloud/memory/academic/semester_7_fall_2025/graduation_project/sair_project/esp32_firmware/esp32_controller/controller_main/controller_main.ino:158:33: error: 'STATE_NORMAL' was not declared in this scope
+  158 |             laneState[lane-1] = STATE_NORMAL;
+      |                                 ^~~~~~~~~~~~
+
+[92mUsed library[0m        [92mVersion[0m [90mPath[0m
+[93mArduinoJson[0m         7.4.3   [90m/Users/samibadrani/Documents/Arduino/libraries/ArduinoJson[0m
+[93mU8g2[0m                2.35.30 [90m/Users/samibadrani/Documents/Arduino/libraries/U8g2[0m
+[93mWebSockets[0m          2.7.2   [90m/Users/samibadrani/Documents/Arduino/libraries/WebSockets[0m
+[93mWiFi[0m                3.3.7   [90m/Users/samibadrani/Library/Arduino15/packages/esp32/hardware/esp32/3.3.7/libraries/WiFi[0m
+[93mNetworking[0m          3.3.7   [90m/Users/samibadrani/Library/Arduino15/packages/esp32/hardware/esp32/3.3.7/libraries/Network[0m
+[93mNetworkClientSecure[0m 3.3.7   [90m/Users/samibadrani/Library/Arduino15/packages/esp32/hardware/esp32/3.3.7/libraries/NetworkClientSecure[0m
+[93mSPI[0m                 3.3.7   [90m/Users/samibadrani/Library/Arduino15/packages/esp32/hardware/esp32/3.3.7/libraries/SPI[0m
+[93mWire[0m                3.3.7   [90m/Users/samibadrani/Library/Arduino15/packages/esp32/hardware/esp32/3.3.7/libraries/Wire[0m
+
+[92mUsed platform[0m [92mVersion[0m [90mPath[0m
+[93mesp32:esp32[0m   3.3.7   [90m/Users/samibadrani/Library/Arduino15/packages/esp32/hardware/esp32/3.3.7[0m
+Error during build: exit status 1
