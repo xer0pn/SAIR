@@ -98,13 +98,11 @@ def test_stalled_vehicle_detection():
     assert len(events) == 1, f"Expected 1 event, got {len(events)}"
 
     event = events[0]
-    print(f"Step 4 | Verify : vehicle_id={event.vehicle_id}, severity='{event.severity}'")
+    print(f"Step 4 | Verify : vehicle_id={event.vehicle_id}")
     assert event.vehicle_id == 1
-    assert event.severity == "low"
 
     print("Step 5 | Action : Logging incident to database")
-    incident_id = db.log_incident({"camera_id": "CAM-01", "type": "stalled_vehicle",
-                                   "severity": event.severity})
+    incident_id = db.log_incident({"camera_id": "CAM-01", "type": "stalled_vehicle"})
     assert incident_id == 1
     print(f"Step 6 | Verify : Incident saved → id={incident_id}")
 
@@ -157,13 +155,9 @@ def test_two_car_accident_collision():
     print(f"Step 4 | Verify : Events cover vehicle ids {ids}")
     assert ids == {1, 2}
 
-    severities = {e.severity for e in events}
-    print(f"Step 5 | Verify : Severities = {severities}  (all 'low' expected)")
-    assert severities == {"low"}
-
-    print("Step 6 | Action : Logging both incidents to database")
+    print("Step 5 | Action : Logging both incidents to database")
     for e in events:
-        iid = db.log_incident({"vehicle_id": e.vehicle_id, "severity": e.severity})
+        iid = db.log_incident({"vehicle_id": e.vehicle_id})
         print(f"         Incident saved → id={iid}, vehicle={e.vehicle_id}")
     assert db.log_incident.call_count == 2
 

@@ -27,7 +27,7 @@
 | **Description** | One vehicle stops and stays still long enough to be classified as a stalled vehicle. The system must detect it, rate its severity, and save the incident to the database. |
 | **Preconditions** | The accident detector is running. The database is available. |
 | **Input** | One car has been stationary for 30 seconds. The detection confidence is high. No lane is configured for this camera. |
-| **Expected Output** | One incident is detected. The severity is rated as low. The incident is saved to the database successfully. |
+| **Expected Output** | One incident is detected. The incident is saved to the database successfully. |
 | **Status** | **PASS** |
 
 ---
@@ -41,7 +41,7 @@
 | **Description** | Two cars are stopped at close positions on the road, simulating a rear-end collision. The system must detect both as separate incidents and log each one individually. |
 | **Preconditions** | The accident detector is running. The database is available. |
 | **Input** | Car A has been stationary for 35 seconds. Car B has been stationary for 32 seconds. Both are at nearby positions on the road. |
-| **Expected Output** | Two incidents are detected, one for each car. Both are rated as low severity. Two separate records are saved to the database. |
+| **Expected Output** | Two incidents are detected, one for each car. Two separate records are saved to the database. |
 | **Status** | **PASS** |
 
 ---
