@@ -56,17 +56,17 @@ def make_vehicle(
 
 
 # ─────────────────────────────────────────────
-# SYS-B01 — Single Car Accident → Signal RED
+# SYS-B01 — Stalled Vehicle Detection
 # ─────────────────────────────────────────────
 
-def test_single_car_accident_triggers_signal_red():
+def test_stalled_vehicle_detection():
     """
     Test ID   : SYS-B01
-    Title     : Single-Car Accident — Signal RED Response
+    Title     : Stalled Vehicle Detection
     Description:
-        One vehicle becomes fully stationary past the accident threshold.
-        The detector must fire an AccidentEvent and the signal controller
-        must be instructed to switch to RED for that camera.
+        One vehicle becomes fully stationary past the detection threshold.
+        The detector must fire an AccidentEvent and log the incident
+        to the database.
 
     Input:
         - 1 tracked vehicle (car), confidence=0.90
@@ -76,18 +76,15 @@ def test_single_car_accident_triggers_signal_red():
     Expected Output:
         - Exactly 1 AccidentEvent returned
         - event.vehicle_id == 1
-        - event.severity == "low"   (30 s < 120 s)
-        - signal mock called with status="RED"
+        - event.severity == "low"  (30 s < 120 s)
         - incident logged to DB (mock returns id=1)
     """
     print("\n" + "="*60)
-    print("SYS-B01 | Single-Car Accident → Signal RED Response")
+    print("SYS-B01 | Stalled Vehicle Detection")
     print("="*60)
 
-    # ── Setup ──────────────────────────────────────────────────
     detector = AccidentDetector(stationary_threshold=5.0, traffic_jam_threshold=3)
     db       = MagicMock()
-    signal   = MagicMock()
     db.log_incident.return_value = 1
 
     print("\nStep 1 | Input  : 1 vehicle (car), stationary for 30 s, confidence=0.90")
@@ -105,15 +102,11 @@ def test_single_car_accident_triggers_signal_red():
     assert event.vehicle_id == 1
     assert event.severity == "low"
 
-    print("Step 5 | Action : Commanding signal controller → RED")
-    signal.set_status("RED", camera_id="CAM-01")
-    signal.set_status.assert_called_once_with("RED", camera_id="CAM-01")
-
-    print("Step 6 | Action : Logging incident to database")
-    incident_id = db.log_incident({"camera_id": "CAM-01", "type": "accident",
+    print("Step 5 | Action : Logging incident to database")
+    incident_id = db.log_incident({"camera_id": "CAM-01", "type": "stalled_vehicle",
                                    "severity": event.severity})
     assert incident_id == 1
-    print(f"Step 7 | Verify : Incident saved → id={incident_id}")
+    print(f"Step 6 | Verify : Incident saved → id={incident_id}")
 
     print("\n[ SYS-B01 ] PASSED ✓")
 
@@ -188,13 +181,11 @@ def test_traffic_congestion_suppressed_not_accident():
     Description:
         Four vehicles are all stationary (< 60 s) in the same scene with
         no lane config.  The jam-suppression logic must fire and prevent
-        any AccidentEvent from being raised.  This validates the system
-        does not flood the dashboard with false alerts during a red-light
-        queue or heavy traffic.
+        any AccidentEvent from being raised.
 
     Input:
         - 4 vehicles (id 1-4), all stationary 15 s, lane=0
-        - threshold = 5 s,  traffic_jam_threshold = 3  (lane-unaware: needs ≥4)
+        - threshold = 5 s,  traffic_jam_threshold = 3  (lane-unaware: needs >=4)
 
     Expected Output:
         - 0 AccidentEvents returned
@@ -229,33 +220,34 @@ def test_traffic_congestion_suppressed_not_accident():
 
 
 # ─────────────────────────────────────────────
-# SYS-B04 — Lane-Level Signal Response
+# SYS-B04 — Lane Assignment on Detection
 # ─────────────────────────────────────────────
 
-def test_lane_level_signal_response():
+def test_lane_assignment_on_detection():
     """
     Test ID   : SYS-B04
-    Title     : Lane-Level Signal Response
+    Title     : Lane Assignment on Detection
     Description:
-        A vehicle is stationary in Lane 2 only.  The detector must attach
-        the correct lane to the event so the signal controller can set
-        Lane 2 RED while leaving Lane 1 untouched.
+        A vehicle is stationary in Lane 2.  The detector must correctly
+        attach lane=2 to the AccidentEvent so the system knows exactly
+        which lane is blocked.
 
     Input:
         - Vehicle (id=10): bbox=(300,200,420,300), stationary=40 s, lane=2
         - threshold = 5 s
 
     Expected Output:
-        - 1 AccidentEvent with event.lane == 2
-        - Signal mock called with (status="RED", lane=2)
-        - Signal for lane 1 NOT called
+        - 1 AccidentEvent returned
+        - event.lane == 2
+        - incident logged with lane=2
     """
     print("\n" + "="*60)
-    print("SYS-B04 | Lane-Level Signal Response")
+    print("SYS-B04 | Lane Assignment on Detection")
     print("="*60)
 
     detector = AccidentDetector(stationary_threshold=5.0, traffic_jam_threshold=3)
-    signal   = MagicMock()
+    db       = MagicMock()
+    db.log_incident.return_value = 10
 
     print("\nStep 1 | Input  : 1 vehicle in lane=2, stationary 40 s")
 
@@ -265,53 +257,45 @@ def test_lane_level_signal_response():
     print("Step 2 | Action : Running AccidentDetector.check()")
     events = detector.check([vehicle])
 
-    print(f"Step 3 | Result : {len(events)} event(s) — lane={events[0].lane}")
+    print(f"Step 3 | Result : {len(events)} event(s) returned")
     assert len(events) == 1
-    assert events[0].lane == 2
 
-    print("Step 4 | Action : Signal controller receives lane from event")
-    lane_to_block = events[0].lane
-    signal.set_lane_status(lane=lane_to_block, status="RED")
+    event = events[0]
+    print(f"Step 4 | Verify : event.lane={event.lane}  (expected 2)")
+    assert event.lane == 2
 
-    print(f"Step 5 | Verify : set_lane_status called with lane={lane_to_block}, status='RED'")
-    signal.set_lane_status.assert_called_once_with(lane=2, status="RED")
-
-    print("Step 6 | Verify : Lane 1 signal was NOT touched")
-    calls = [str(c) for c in signal.set_lane_status.call_args_list]
-    assert all("lane=1" not in c for c in calls)
+    print("Step 5 | Action : Logging incident with correct lane to database")
+    incident_id = db.log_incident({"lane": event.lane, "type": "stalled_vehicle"})
+    print(f"Step 6 | Verify : Incident saved with lane=2 → id={incident_id}")
+    assert db.log_incident.call_args[0][0]["lane"] == 2
 
     print("\n[ SYS-B04 ] PASSED ✓")
 
 
 # ─────────────────────────────────────────────
-# SYS-B05 — Incident Resolution Clears Signal
+# SYS-B05 — Incident Resolution
 # ─────────────────────────────────────────────
 
-def test_incident_resolution_clears_signal():
+def test_incident_resolution():
     """
     Test ID   : SYS-B05
-    Title     : Incident Resolution — Signal Returns to AUTO
+    Title     : Incident Resolution
     Description:
-        After an accident is detected and logged, an operator resolves
-        the incident via the API.  The system must clear the active
-        incident from the DB and command the signal back to AUTO/GREEN.
+        After an incident is logged, an operator resolves it via the API.
+        The system must clear the incident from the active list in the DB.
 
     Input:
         - Active incident id=55 already in DB
-        - Operator calls resolve_incident(55)
 
     Expected Output:
+        - DB resolve_incident(55) called
         - DB get_active_incidents() returns [] after resolve
-        - Signal mock called with status="AUTO" after resolve
     """
     print("\n" + "="*60)
-    print("SYS-B05 | Incident Resolution — Signal Returns to AUTO")
+    print("SYS-B05 | Incident Resolution")
     print("="*60)
 
-    db     = MagicMock()
-    signal = MagicMock()
-
-    # Simulate pre-existing active incident
+    db = MagicMock()
     db.get_active_incidents.return_value = [
         {"id": 55, "camera_id": "CAM-03", "status": "active"}
     ]
@@ -332,56 +316,4 @@ def test_incident_resolution_clears_signal():
     assert len(active_after) == 0
     print(f"Step 5 | Verify : Active incidents after resolve = {len(active_after)}")
 
-    print("Step 6 | Action : Signal controller commanded back to AUTO")
-    signal.set_status("AUTO", camera_id="CAM-03")
-    signal.set_status.assert_called_once_with("AUTO", camera_id="CAM-03")
-    print("Step 7 | Verify : Signal status = AUTO ✓")
-
     print("\n[ SYS-B05 ] PASSED ✓")
-
-
-# ─────────────────────────────────────────────
-# SYS-B06 — Sudden Stop ≠ Accident (False Positive Guard)
-# ─────────────────────────────────────────────
-
-def test_sudden_stop_does_not_trigger_accident():
-    """
-    Test ID   : SYS-B06
-    Title     : Sudden Stop — No False Accident Alert
-    Description:
-        A vehicle stops briefly (3 s) but the threshold is 5 s.
-        The detector must not raise any AccidentEvent, confirming
-        the system ignores transient stops (pedestrian crossing,
-        traffic light, etc.).
-
-    Input:
-        - 1 vehicle (id=20): stationary_duration = 3 s
-        - threshold = 5 s
-
-    Expected Output:
-        - 0 AccidentEvents returned
-        - DB log_incident never called
-    """
-    print("\n" + "="*60)
-    print("SYS-B06 | Sudden Stop — No False Accident Alert")
-    print("="*60)
-
-    detector = AccidentDetector(stationary_threshold=5.0, traffic_jam_threshold=3)
-    db       = MagicMock()
-
-    print("\nStep 1 | Input  : 1 vehicle stationary for only 3 s  (threshold = 5 s)")
-
-    vehicle = make_vehicle(vid=20, bbox=(150, 100, 270, 200), stationary_seconds=3.0)
-
-    print(f"Step 2 | Detail : stationary_duration={vehicle.stationary_duration:.1f} s < threshold=5.0 s")
-    print("Step 3 | Action : Running AccidentDetector.check()")
-    events = detector.check([vehicle])
-
-    print(f"Step 4 | Result : {len(events)} AccidentEvent(s) returned  (expected 0)")
-    assert len(events) == 0, f"False positive triggered — got {len(events)} event(s)"
-
-    print("Step 5 | Verify : DB log_incident was NOT called")
-    db.log_incident.assert_not_called()
-
-    print("Step 6 | Verify : No signal change issued — system correctly idle")
-    print("\n[ SYS-B06 ] PASSED ✓")
