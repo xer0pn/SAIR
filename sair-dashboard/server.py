@@ -138,7 +138,7 @@ class ConnectionManager:
         data = json.dumps(message)
         disconnected = set()
 
-        for connection in self.active_connections:
+        for connection in set(self.active_connections):
             try:
                 await connection.send_text(data)
             except Exception:

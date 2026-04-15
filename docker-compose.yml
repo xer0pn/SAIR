@@ -38,6 +38,7 @@ services:
       mediamtx:
         condition: service_healthy # Wait for MediaMTX to be ready
     volumes:
+      - ./sair-dashboard/dist:/app/sair-dashboard/dist  # Mount built frontend — run 'npm run build' in sair-dashboard/ to update
       - ./sair-dashboard/public:/app/sair-dashboard/public
       - ./config:/app/config
       - ./logs:/app/logs

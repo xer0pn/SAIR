@@ -4,7 +4,7 @@ import { MapContainer, TileLayer, Marker, Popup, useMap, useMapEvents } from 're
 import { CameraStatus, SignalStatus, SignalMode } from '../types';
 import { useNavigate } from 'react-router-dom';
 import L from 'leaflet';
-import { Video, MapPin, Plus } from 'lucide-react';
+import { Video, MapPin } from 'lucide-react';
 import { useCameras } from '../context/CameraContext';
 import { useSignals } from '../context/SignalContext';
 import { AddCameraModal } from '../components/AddCameraModal';
@@ -24,11 +24,9 @@ const createCustomIcon = (status: CameraStatus, name: string) => {
     default: colorClass = 'text-slate-400 border-slate-400';
   }
 
-  // Extract a short label (e.g., "CAM 1") from the name
   const labelMatch = name.match(/Camera \d+/i);
   const label = labelMatch ? labelMatch[0].toUpperCase().replace('CAMERA ', 'CAM ') : name.substring(0, 8);
 
-  // We use L.divIcon to render HTML as the marker
   return L.divIcon({
     className: 'custom-marker',
     html: `
@@ -43,7 +41,7 @@ const createCustomIcon = (status: CameraStatus, name: string) => {
       </div>
     `,
     iconSize: [60, 60],
-    iconAnchor: [30, 20], // Anchor near the top-center of the icon
+    iconAnchor: [30, 20],
     popupAnchor: [0, -25]
   });
 };
@@ -75,6 +73,43 @@ const createSignalIcon = (status: string) => {
   });
 };
 
+// ─── Module-level Leaflet helpers ────────────────────────────────────────────
+// Defined OUTSIDE TrafficMap so React never treats them as new component types
+// on re-render, which would cause unmount→remount and trigger map-position resets.
+
+interface MapEventsHandlerProps {
+  onMouseMove: (coords: { lat: number; lng: number } | null) => void;
+}
+const MapEventsHandler: React.FC<MapEventsHandlerProps> = ({ onMouseMove }) => {
+  useMapEvents({
+    mousemove: (e) => onMouseMove(e.latlng),
+    mouseout: () => onMouseMove(null),
+  });
+  return null;
+};
+
+interface FitBoundsButtonProps {
+  points: L.LatLngExpression[];
+}
+const FitBoundsButton: React.FC<FitBoundsButtonProps> = ({ points }) => {
+  const map = useMap();
+  const handleFitBounds = () => {
+    if (points.length > 0) {
+      map.fitBounds(L.latLngBounds(points), { padding: [50, 50] });
+    }
+  };
+  return (
+    <button
+      onClick={handleFitBounds}
+      className="absolute bottom-24 right-4 z-[401] bg-black/80 backdrop-blur-md p-3 rounded-xl border border-white/10 shadow-xl text-yellow-400 hover:text-yellow-300 transition-colors"
+      title="Fit All to View"
+    >
+      <MapPin className="w-5 h-5" />
+    </button>
+  );
+};
+// ─────────────────────────────────────────────────────────────────────────────
+
 export const TrafficMap: React.FC = () => {
   const navigate = useNavigate();
   const { cameras, addCamera } = useCameras();
@@ -93,47 +128,15 @@ export const TrafficMap: React.FC = () => {
     }
   };
 
-
-  const MapEvents = () => {
-    useMapEvents({
-      mousemove: (e) => {
-        setMouseCoords(e.latlng);
-      },
-      mouseout: () => {
-        setMouseCoords(null);
-      }
-    });
-    return null;
-  };
-
-  const FitBoundsButton = () => {
-    const map = useMap();
-    const handleFitBounds = () => {
-      const points: L.LatLngExpression[] = [
-        ...cameras.map(c => [c.coordinates.lat, c.coordinates.lng] as L.LatLngExpression),
-        ...signals.map(s => [s.coordinates.lat, s.coordinates.lng] as L.LatLngExpression)
-      ];
-      if (points.length > 0) {
-        map.fitBounds(L.latLngBounds(points), { padding: [50, 50] });
-      }
-    };
-
-    return (
-      <button
-        onClick={handleFitBounds}
-        className="absolute bottom-24 right-4 z-[401] bg-black/80 backdrop-blur-md p-3 rounded-xl border border-white/10 shadow-xl text-yellow-400 hover:text-yellow-300 transition-colors"
-        title="Fit All to View"
-      >
-        <MapPin className="w-5 h-5" />
-      </button>
-    );
-  };
+  const allPoints: L.LatLngExpression[] = [
+    ...cameras.map(c => [c.coordinates.lat, c.coordinates.lng] as L.LatLngExpression),
+    ...signals.map(s => [s.coordinates.lat, s.coordinates.lng] as L.LatLngExpression),
+  ];
 
   return (
     <div className="flex flex-col h-full space-y-6">
       {/* Header Section with Button */}
       <div className="flex flex-col sm:flex-row justify-end items-center gap-4">
-
         <div className="flex space-x-3">
           <button
             onClick={() => setIsCameraModalOpen(true)}
@@ -162,9 +165,8 @@ export const TrafficMap: React.FC = () => {
           className="h-full w-full bg-[#050505]"
           zoomControl={false}
         >
-          <MapEvents />
-          <FitBoundsButton />
-          {/* Dark Matter Tiles for Glossy Black Look */}
+          <MapEventsHandler onMouseMove={setMouseCoords} />
+          <FitBoundsButton points={allPoints} />
           <TileLayer
             attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
             url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
@@ -260,40 +262,28 @@ export const TrafficMap: React.FC = () => {
                       <button
                         onClick={() => handleQuickSignalControl(sig.id, SignalStatus.RED, SignalMode.MANUAL)}
                         disabled={controllingSignal === sig.id}
-                        className={`py-1.5 rounded text-[9px] font-bold transition-all ${sig.status === 'RED' && sig.mode === 'MANUAL'
-                            ? 'bg-red-500 text-white'
-                            : 'bg-red-500/20 text-red-400 hover:bg-red-500/30'
-                          } disabled:opacity-50`}
+                        className={`py-1.5 rounded text-[9px] font-bold transition-all ${sig.status === 'RED' && sig.mode === 'MANUAL' ? 'bg-red-500 text-white' : 'bg-red-500/20 text-red-400 hover:bg-red-500/30'} disabled:opacity-50`}
                       >
                         {controllingSignal === sig.id ? <Loader2 className="w-3 h-3 animate-spin mx-auto" /> : 'RED'}
                       </button>
                       <button
                         onClick={() => handleQuickSignalControl(sig.id, SignalStatus.YELLOW, SignalMode.MANUAL)}
                         disabled={controllingSignal === sig.id}
-                        className={`py-1.5 rounded text-[9px] font-bold transition-all ${sig.status === 'YELLOW' && sig.mode === 'MANUAL'
-                            ? 'bg-yellow-500 text-black'
-                            : 'bg-yellow-500/20 text-yellow-400 hover:bg-yellow-500/30'
-                          } disabled:opacity-50`}
+                        className={`py-1.5 rounded text-[9px] font-bold transition-all ${sig.status === 'YELLOW' && sig.mode === 'MANUAL' ? 'bg-yellow-500 text-black' : 'bg-yellow-500/20 text-yellow-400 hover:bg-yellow-500/30'} disabled:opacity-50`}
                       >
                         {controllingSignal === sig.id ? <Loader2 className="w-3 h-3 animate-spin mx-auto" /> : 'YEL'}
                       </button>
                       <button
                         onClick={() => handleQuickSignalControl(sig.id, SignalStatus.GREEN, SignalMode.MANUAL)}
                         disabled={controllingSignal === sig.id}
-                        className={`py-1.5 rounded text-[9px] font-bold transition-all ${sig.status === 'GREEN' && sig.mode === 'MANUAL'
-                            ? 'bg-green-500 text-white'
-                            : 'bg-green-500/20 text-green-400 hover:bg-green-500/30'
-                          } disabled:opacity-50`}
+                        className={`py-1.5 rounded text-[9px] font-bold transition-all ${sig.status === 'GREEN' && sig.mode === 'MANUAL' ? 'bg-green-500 text-white' : 'bg-green-500/20 text-green-400 hover:bg-green-500/30'} disabled:opacity-50`}
                       >
                         {controllingSignal === sig.id ? <Loader2 className="w-3 h-3 animate-spin mx-auto" /> : 'GRN'}
                       </button>
                       <button
                         onClick={() => handleQuickSignalControl(sig.id, sig.status, SignalMode.AUTO)}
                         disabled={controllingSignal === sig.id || sig.mode === 'AUTO'}
-                        className={`py-1.5 rounded text-[9px] font-bold transition-all ${sig.mode === 'AUTO'
-                            ? 'bg-blue-500 text-white'
-                            : 'bg-blue-500/20 text-blue-400 hover:bg-blue-500/30'
-                          } disabled:opacity-50`}
+                        className={`py-1.5 rounded text-[9px] font-bold transition-all ${sig.mode === 'AUTO' ? 'bg-blue-500 text-white' : 'bg-blue-500/20 text-blue-400 hover:bg-blue-500/30'} disabled:opacity-50`}
                       >
                         AUTO
                       </button>
@@ -374,8 +364,6 @@ export const TrafficMap: React.FC = () => {
         </div>
       </div>
 
-      {/* Modal moved outside map container (controlled via state) */}
-      {/* Modals */}
       {isCameraModalOpen && (
         <AddCameraModal
           onClose={() => setIsCameraModalOpen(false)}

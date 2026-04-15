@@ -71,10 +71,16 @@ def _fetch_lane_polygons(db: Database, camera_id: str) -> List[Dict]:
             pts = row["points"]
             if isinstance(pts, str):
                 pts = json.loads(pts)
+            pts_arr = np.array(pts, dtype=np.float32)
+            # Detect normalized (0-1) coords vs legacy pixel coords
+            normalized = bool(pts_arr.max() <= 1.0)
             result.append({
                 "lane_index": row["lane_index"],
                 "name": row["name"],
-                "points": np.array(pts, dtype=np.int32)
+                "points_raw": pts_arr,
+                "normalized": normalized,
+                # For backward-compat: keep "points" as int32 for legacy pixel coords
+                "points": pts_arr.astype(np.int32) if not normalized else pts_arr,
             })
         return result
     except Exception as e:
@@ -116,7 +122,23 @@ def _deduplicate_tracks(vehicles):
     return kept
 
 
-def _assign_lane(vehicle_bbox: Tuple, lane_polygons: List[Dict]) -> int:
+def _resolve_polygons(lane_polygons: List[Dict], frame_w: int, frame_h: int) -> List[Dict]:
+    """
+    Convert lane polygon points to pixel space for a given frame size.
+    Normalized (0-1) points are scaled; legacy pixel points are used as-is.
+    Returns a new list with "points" as int32 numpy arrays ready for cv2.
+    """
+    resolved = []
+    for lane in lane_polygons:
+        if lane.get("normalized"):
+            pts = (lane["points_raw"] * np.array([frame_w, frame_h], dtype=np.float32)).astype(np.int32)
+        else:
+            pts = lane["points"].astype(np.int32)
+        resolved.append({**lane, "points": pts})
+    return resolved
+
+
+def _assign_lane(vehicle_bbox: Tuple, lane_polygons: List[Dict], frame_w: int = 0, frame_h: int = 0) -> int:
     """
     Assign a vehicle to a lane by checking which polygon contains
     the bottom-center point of its bounding box.
@@ -129,7 +151,10 @@ def _assign_lane(vehicle_bbox: Tuple, lane_polygons: List[Dict]) -> int:
     # Bottom-center of the bounding box
     pt = (int((x1 + x2) / 2), int(y2))
 
-    for lane in lane_polygons:
+    # Resolve normalized polygons to pixel space if frame size provided
+    polys = _resolve_polygons(lane_polygons, frame_w, frame_h) if frame_w > 0 else lane_polygons
+
+    for lane in polys:
         poly = lane["points"]
         if poly is None or len(poly) < 3:
             continue
@@ -349,8 +374,9 @@ class CameraProcessor(threading.Thread):
                 tracked_vehicles = _deduplicate_tracks(tracked_vehicles)
 
                 # 3. Lane assignment — update each vehicle's lane using calibrated polygons
+                fh, fw = frame.shape[:2]
                 for vehicle in tracked_vehicles:
-                    vehicle.lane = _assign_lane(vehicle.bbox, self.lane_polygons)
+                    vehicle.lane = _assign_lane(vehicle.bbox, self.lane_polygons, fw, fh)
 
                 # 4. Accident Detection
                 accidents = self.accident_detector.check(tracked_vehicles)
@@ -389,13 +415,21 @@ class CameraProcessor(threading.Thread):
                             # Fallback to direct DB log if API fails
                             self.db.log_incident(incident_data)
                         
-                        # 5.b Hardware sync (OLED + Signals)
+                        # 5.b Broadcast lane blocked via WebSocket → serial bridge → ESP32
+                        lane_to_notify = accident.lane if accident.lane > 0 else 1  # fallback lane 1
+                        try:
+                            self.http_client.post(
+                                f"/cameras/{self.camera_id}/lanes/{lane_to_notify}/status?status=blocked"
+                            )
+                            logger.info(f"[{self.camera_id}] Lane {lane_to_notify} BLOCKED → ESP32 notified")
+                        except Exception as e:
+                            logger.error(f"[{self.camera_id}] Lane status broadcast failed: {e}")
+
                         if self.hw_output:
                             try:
-                                # Send accident status to update OLED display and Signal LEDs
                                 self.hw_output.send_status({
                                     "accident": True,
-                                    "lane": accident.lane,
+                                    "lane": lane_to_notify,
                                     "confidence": accident.confidence,
                                     "timestamp": accident.timestamp
                                 })
@@ -429,14 +463,21 @@ class CameraProcessor(threading.Thread):
 
                 # Draw lane polygons on the live feed if configured
                 if self.lane_polygons:
+                    resolved_polys = _resolve_polygons(self.lane_polygons, fw, fh)
                     overlay = annotated_frame.copy()
-                    for lane in self.lane_polygons:
+                    for lane in resolved_polys:
                         poly = lane["points"]
-                        cv2.fillPoly(overlay, [poly], (255, 255, 0))
+                        if poly is None or len(poly) < 3:
+                            continue
+                        pts = poly.reshape((-1, 1, 2)).astype(np.int32)
+                        cv2.fillPoly(overlay, [pts], (255, 255, 0))
                     cv2.addWeighted(overlay, 0.15, annotated_frame, 0.85, 0, annotated_frame)
-                    for lane in self.lane_polygons:
+                    for lane in resolved_polys:
                         poly = lane["points"]
-                        cv2.polylines(annotated_frame, [poly], isClosed=True, color=(0, 220, 255), thickness=2)
+                        if poly is None or len(poly) < 3:
+                            continue
+                        pts = poly.reshape((-1, 1, 2)).astype(np.int32)
+                        cv2.polylines(annotated_frame, [pts], isClosed=True, color=(0, 220, 255), thickness=2)
 
                 # 7. Push to frame buffer
                 _, buffer = cv2.imencode('.jpg', annotated_frame)
