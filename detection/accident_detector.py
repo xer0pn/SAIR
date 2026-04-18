@@ -6,8 +6,6 @@ Identifies accidents based on stationary vehicle detection.
 from dataclasses import dataclass, field
 from typing import List, Dict, Optional, Set, Any
 from datetime import datetime
-import cv2
-import numpy as np
 from .bytetrack_tracker import TrackedVehicle
 
 
@@ -41,7 +39,6 @@ class AccidentDetector:
         stationary_threshold: float = 60.0,
         min_confidence: float = 0.5,
         traffic_jam_threshold: int = 3,
-        stop_zones: list = None,
     ):
         """Initialize accident detector.
 
@@ -50,15 +47,10 @@ class AccidentDetector:
             min_confidence: Minimum detection confidence to consider
             traffic_jam_threshold: If this many vehicles stopped in same lane,
                                    it's likely a traffic jam, not accident
-            stop_zones: List of polygon dicts defining areas where stationary
-                        vehicles should NOT trigger accident alerts (e.g.
-                        intersections, bus stops). Each dict must have a
-                        "points" key with at least 3 [x, y] coordinates.
         """
         self.stationary_threshold = stationary_threshold
         self.min_confidence = min_confidence
         self.traffic_jam_threshold = traffic_jam_threshold
-        self.stop_zones = stop_zones or []
 
         # Track active accidents (vehicle_id -> AccidentEvent)
         self.active_accidents: Dict[int, AccidentEvent] = {}
@@ -75,24 +67,6 @@ class AccidentDetector:
             return "medium"
         else:
             return "high"
-
-    def _is_in_stop_zone(self, centroid: tuple) -> bool:
-        """Check if vehicle centroid falls inside any configured stop zone.
-        Uses cv2.pointPolygonTest — same pattern as _assign_lane in engine/service.py.
-        Stop zones are polygons defined in config.yaml at 640x480 native resolution.
-        """
-        if not self.stop_zones:
-            return False
-        pt = (float(centroid[0]), float(centroid[1]))
-        for zone in self.stop_zones:
-            points = zone.get("points", [])
-            if len(points) < 3:
-                continue
-            poly = np.array(points, dtype=np.float32)
-            result = cv2.pointPolygonTest(poly, pt, measureDist=False)
-            if result >= 0:
-                return True
-        return False
 
     def _is_traffic_jam(
         self,
@@ -143,10 +117,6 @@ class AccidentDetector:
 
             # Check if stationary long enough
             if vehicle.stationary_duration < self.stationary_threshold:
-                continue
-
-            # NEW: Skip vehicles in known stop zones (intersections, bus stops)
-            if self._is_in_stop_zone(vehicle.centroid):
                 continue
 
             # Check if it's a traffic jam (multiple stopped vehicles).

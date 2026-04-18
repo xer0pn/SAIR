@@ -420,10 +420,13 @@ async def lifespan(app: FastAPI):
     asyncio.create_task(manage_signal_cycles())
     print("[Server] Signal cycle management started")
 
-    detection_service = DetectionService(db, frame_buffer, frame_locks, manager, hw_output)
-    detection_service.start()
-    route_deps.detection_service = detection_service
-    print("[Server] Unified Detection Engine started")
+    if config.get("detection", {}).get("enabled", True):
+        detection_service = DetectionService(db, frame_buffer, frame_locks, manager, hw_output)
+        detection_service.start()
+        route_deps.detection_service = detection_service
+        print("[Server] Unified Detection Engine started")
+    else:
+        print("[Server] Detection Engine disabled (detection.enabled=false in config.yaml)")
 
     yield
 

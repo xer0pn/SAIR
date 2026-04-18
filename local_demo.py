@@ -261,7 +261,6 @@ def process(cam_key: str):
     tracker  = create_tracker(cfg_yaml.get("tracking", {}))
     accident_detector = AccidentDetector(
         stationary_threshold=STATIONARY_THRESHOLD,
-        stop_zones=[],
     )
 
     # Video writer — same resolution as source

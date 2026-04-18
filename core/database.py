@@ -163,6 +163,10 @@ class SupabaseDatabase(Database):
                 'duration_seconds': incident.get('duration_seconds', 0),
                 'timestamp': incident.get('timestamp', datetime.now().isoformat()),
                 'status': 'active',
+                'camera_name': incident.get('camera_name'),
+                'camera_location': incident.get('camera_location'),
+                'latitude': incident.get('latitude'),
+                'longitude': incident.get('longitude'),
             }
 
             # Handle metadata (Supabase accepts JSONB directly)

@@ -1,4 +1,6 @@
 detection:
+  # Set to false when running local_demo.py to avoid double events on the ESP32
+  enabled: false
   # Model options:
   #   yolov8n       – standard bbox-only (fastest)
   #   yolov8n-seg   – segmentation masks; reduces ID swaps in dense congestion (~20-30% slower)
@@ -56,12 +58,3 @@ tracking:
   # minimum_consecutive_frames: track must appear in N consecutive frames before
   # being shown — kills 1-2 frame ghost tracks from detection noise.
   minimum_consecutive_frames: 3
-
-stop_zones:
-  # Define polygons where stationary vehicles should NOT trigger accident alerts.
-  # Coordinates are in 640x480 native camera resolution.
-  # Each zone needs a name and at least 3 points forming a polygon.
-  # Example:
-  #   - name: "intersection_north"
-  #     points: [[50, 100], [200, 100], [200, 250], [50, 250]]
-  zones: []

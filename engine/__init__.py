@@ -1,3 +1,3 @@
-from .sair_engine import SAIREngine
+from .service import DetectionService
 
-__all__ = ['SAIREngine']
+__all__ = ['DetectionService']

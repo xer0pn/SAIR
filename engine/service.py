@@ -242,14 +242,6 @@ class CameraProcessor(threading.Thread):
         det_cfg = _load_detection_config()
         self.tracking_cfg = _load_tracking_config()
 
-        # Load stop zones from config
-        full_cfg = _load_full_config()
-        stop_zone_cfg = full_cfg.get('stop_zones', {})
-        self._stop_zones = stop_zone_cfg.get('zones', [])
-        if self._stop_zones:
-            names = [z.get("name", "unnamed") for z in self._stop_zones]
-            logger.info(f"[{camera_id}] Loaded {len(self._stop_zones)} stop zone(s): {names}")
-
         # Ensure RTSP uses TCP to avoid decoding errors and 'Invalid level prefix' logs
         os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "rtsp_transport;tcp"
 
@@ -260,7 +252,6 @@ class CameraProcessor(threading.Thread):
         self.tracker = self._make_tracker()
         self.accident_detector = AccidentDetector(
             stationary_threshold=threshold,
-            stop_zones=self._stop_zones,
         )
         # HTTP client for reporting to Backend API
         self.http_client = httpx.Client(base_url="http://localhost:8081/api", timeout=5.0)
@@ -353,7 +344,6 @@ class CameraProcessor(threading.Thread):
                     self.tracker = self._make_tracker()
                     self.accident_detector = AccidentDetector(
                         stationary_threshold=self.accident_detector.stationary_threshold,
-                        stop_zones=self.accident_detector.stop_zones,
                     )
                     # Refresh lane polygons in case they were updated in the dashboard
                     self.lane_polygons = _fetch_lane_polygons(self.db, self.camera_id)
