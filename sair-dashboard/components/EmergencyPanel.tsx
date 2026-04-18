@@ -45,11 +45,12 @@ export const EmergencyPanel: React.FC<EmergencyPanelProps> = ({ dispatches, onNe
       const result = await triggerTestEmergency();
       if (result.dispatch) {
         onNewDispatch(result.dispatch as EmergencyDispatch);
-        toast.success(
+        toast.error(
           <div className="flex flex-col">
-            <span className="font-bold text-green-400">Test Emergency Triggered</span>
-            <span className="text-sm text-slate-200">Ambulance dispatch {result.dispatch.id} created</span>
-          </div>
+            <span className="font-bold text-red-400">Emergency Dispatch Activated</span>
+            <span className="text-sm text-slate-200">Ambulance dispatch {result.dispatch.id} en route</span>
+          </div>,
+          { icon: '🚨' }
         );
       }
     } catch (error) {

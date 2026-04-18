@@ -83,7 +83,15 @@ const App: React.FC = () => {
             <Router>
               <AppRoutes />
             </Router>
-            <ToastContainer limit={3} />
+            <ToastContainer
+              limit={3}
+              theme="dark"
+              position="top-right"
+              autoClose={4000}
+              hideProgressBar={false}
+              closeOnClick
+              pauseOnHover
+            />
           </SignalProvider>
         </CameraProvider>
       </IncidentProvider>

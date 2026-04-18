@@ -1,6 +1,6 @@
 import React from 'react';
 import { Incident, IncidentSeverity } from '../types';
-import { X, CheckCircle, Clock, MapPin, Video, FileText, Download, Share2 } from 'lucide-react';
+import { X, CheckCircle, Clock, MapPin, Video, FileText } from 'lucide-react';
 
 interface IncidentModalProps {
   incident: Incident;
@@ -59,16 +59,7 @@ export const IncidentModal: React.FC<IncidentModalProps> = ({ incident, userRole
         </div>
 
         {/* Footer Actions */}
-        <div className="p-6 border-t border-white/5 bg-black/40 flex justify-between items-center backdrop-blur-md">
-          <div className="flex space-x-3">
-            <button className="p-2.5 text-slate-400 hover:text-white bg-white/5 hover:bg-white/10 rounded-xl transition-colors" title="Export Evidence">
-              <Download className="w-5 h-5" />
-            </button>
-            <button className="p-2.5 text-slate-400 hover:text-white bg-white/5 hover:bg-white/10 rounded-xl transition-colors" title="Share Incident">
-              <Share2 className="w-5 h-5" />
-            </button>
-          </div>
-
+        <div className="p-6 border-t border-white/5 bg-black/40 flex justify-end items-center backdrop-blur-md">
           <div className="flex space-x-4">
             <button
               onClick={onClose}

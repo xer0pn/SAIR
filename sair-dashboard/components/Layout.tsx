@@ -167,7 +167,6 @@ export const Layout: React.FC = () => {
     { to: '/incidents', icon: AlertTriangle, label: 'Incidents' },
     { to: '/map', icon: Map, label: 'Traffic Map' },
     { to: '/analytics', icon: BarChart3, label: 'Analytics' },
-    { to: '/system_intel.html', icon: Activity, label: 'System Intel', external: true },
     ...(user?.role === 'admin' ? [{ to: '/settings', icon: Settings, label: 'Settings' }] : []),
   ];
 

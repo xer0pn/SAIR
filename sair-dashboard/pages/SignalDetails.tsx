@@ -19,10 +19,18 @@ export const SignalDetails: React.FC = () => {
     const [red, setRed] = useState(30);
     const [schedule, setSchedule] = useState<[string, string, SignalStatus][]>([]);
 
+    // Keep live status/mode in sync with context changes
     useEffect(() => {
         const currentSignal = signals.find(s => s.id === id);
         if (currentSignal) {
             setSignal(currentSignal);
+        }
+    }, [signals, id]);
+
+    // Initialize form values only when the signal ID changes (page load)
+    useEffect(() => {
+        const currentSignal = signals.find(s => s.id === id);
+        if (currentSignal) {
             setName(currentSignal.name);
             setEsp32Url(currentSignal.esp32Url || '');
             setGreen(currentSignal.greenDuration);
@@ -30,7 +38,7 @@ export const SignalDetails: React.FC = () => {
             setRed(currentSignal.redDuration);
             setSchedule(currentSignal.schedule || []);
         }
-    }, [signals, id]);
+    }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
     if (!signal) {
         return (
