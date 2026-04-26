@@ -9,9 +9,8 @@ import {
   testSound,
   testNotification
 } from '../utils/notifications';
-import { getUsers, updateUserRole, UserProfile, getCameras, updateCamera, Camera } from '../services/api';
+import { getUsers, updateUserRole, UserProfile } from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import { Zap, RotateCcw, AlertTriangle, Monitor } from 'lucide-react';
 
 export const Settings: React.FC = () => {
   const [settings, setSettings] = useState({
@@ -27,34 +26,15 @@ export const Settings: React.FC = () => {
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(false);
 
-  // Simulation State
-  const [cameras, setCameras] = useState<Camera[]>([]);
-  const [selectedSimCamera, setSelectedSimCamera] = useState<string>('');
-  const [simulating, setSimulating] = useState(false);
-
   useEffect(() => {
     const loadedSettings = getSettings();
     setSettings(loadedSettings);
     setPermissionStatus(getNotificationPermissionStatus());
 
-    fetchSimulationData();
-
     if (user?.role === 'admin') {
       fetchUsers();
     }
   }, [user]);
-
-  const fetchSimulationData = async () => {
-    try {
-      const data = await getCameras();
-      setCameras(data);
-      if (data.length > 0 && !selectedSimCamera) {
-          setSelectedSimCamera(data[0].id);
-      }
-    } catch (error) {
-      console.error("Failed to fetch cameras:", error);
-    }
-  };
 
   const fetchUsers = async () => {
     try {
@@ -144,40 +124,6 @@ export const Settings: React.FC = () => {
     });
   };
 
-  const handleSimulateMalfunction = async () => {
-    if (!selectedSimCamera) return;
-    try {
-      setSimulating(true);
-      await updateCamera(selectedSimCamera, { status: 'malfunction' });
-      toast.warning(`HARDWARE FAILURE SIMULATED: ${selectedSimCamera}`, {
-        position: "top-center",
-        theme: "dark",
-        autoClose: 5000
-      });
-      fetchSimulationData();
-    } catch (error) {
-      toast.error("Failed to trigger simulation");
-    } finally {
-      setSimulating(false);
-    }
-  };
-
-  const handleRestoreCamera = async () => {
-    if (!selectedSimCamera) return;
-    try {
-      setSimulating(true);
-      await updateCamera(selectedSimCamera, { status: 'online' });
-      toast.success(`HARDWARE RESTORED: ${selectedSimCamera}`, {
-        position: "top-center",
-        theme: "dark"
-      });
-      fetchSimulationData();
-    } catch (error) {
-      toast.error("Failed to restore hardware");
-    } finally {
-      setSimulating(false);
-    }
-  };
 
   const getPermissionBadge = () => {
     switch (permissionStatus) {
@@ -327,73 +273,6 @@ export const Settings: React.FC = () => {
           </div>
         </div>
 
-        {/* System Diagnostics & Simulation (FR4) */}
-        <div className="glass-panel rounded-2xl p-8 border-l-4 border-l-red-500/50">
-          <div className="flex items-center mb-8">
-            <div className="p-3 bg-gradient-to-br from-red-500/20 to-red-600/5 rounded-xl mr-5 border border-red-500/20 shadow-lg shadow-red-500/10">
-              <Monitor className="w-8 h-8 text-red-400" />
-            </div>
-            <div>
-              <h3 className="text-xl font-bold text-white">System Diagnostics & Simulation</h3>
-              <p className="text-sm text-slate-400">Simulate hardware failures for training and system verification</p>
-            </div>
-          </div>
-
-          <div className="space-y-6">
-            <div>
-              <label className="block text-sm font-medium text-slate-400 mb-3 ml-1">Select Camera to Test</label>
-              <div className="flex gap-3">
-                <select 
-                  value={selectedSimCamera}
-                  onChange={(e) => setSelectedSimCamera(e.target.value)}
-                  className="flex-1 bg-slate-900 border border-slate-700 text-white rounded-xl px-4 py-3 focus:ring-2 focus:ring-red-500 outline-none"
-                >
-                  <option value="">Select a camera...</option>
-                  {cameras.map(cam => (
-                    <option key={cam.id} value={cam.id}>
-                      {cam.name} ({cam.id}) - {cam.status.toUpperCase()}
-                    </option>
-                  ))}
-                </select>
-                
-                <button
-                  onClick={fetchSimulationData}
-                  className="p-3 bg-slate-800 text-slate-300 rounded-xl hover:bg-slate-700 transition-colors"
-                  title="Refresh Camera List"
-                >
-                  <RotateCcw className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <button
-                onClick={handleSimulateMalfunction}
-                disabled={simulating || !selectedSimCamera}
-                className="flex items-center justify-center gap-2 bg-red-500/10 hover:bg-red-500/20 text-red-500 border border-red-500/20 p-4 rounded-xl font-bold transition-all disabled:opacity-50"
-              >
-                <Zap className="w-5 h-5" />
-                Simulate Hardware Failure
-              </button>
-              
-              <button
-                onClick={handleRestoreCamera}
-                disabled={simulating || !selectedSimCamera}
-                className="flex items-center justify-center gap-2 bg-green-500/10 hover:bg-green-500/20 text-green-500 border border-green-500/20 p-4 rounded-xl font-bold transition-all disabled:opacity-50"
-              >
-                <RotateCcw className="w-5 h-5" />
-                Restore Hardware Status
-              </button>
-            </div>
-
-            <div className="flex items-start gap-4 p-4 bg-yellow-500/5 border border-yellow-500/10 rounded-xl">
-              <AlertTriangle className="w-5 h-5 text-yellow-500 shrink-0 mt-0.5" />
-              <p className="text-xs text-slate-400 leading-relaxed">
-                <strong>Demo Mode Warning:</strong> Simulating a malfunction will immediately halt AI processing for the selected camera and trigger a critical alert in the dashboard. This is intended for showcase purposes only.
-              </p>
-            </div>
-          </div>
-        </div>
 
         {/* User Management (Admin Only) */}
         {user?.role === 'admin' && (

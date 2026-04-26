@@ -14,7 +14,7 @@ import { toast } from 'react-toastify';
 export const CameraDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { cameras, setCameras } = useCameras();
+  const { cameras, setCameras, updateCamera } = useCameras();
   const { getIncidentsByCamera, resolveIncident } = useIncidents();
   const { user } = useAuth();
 
@@ -22,6 +22,7 @@ export const CameraDetails: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'HISTORY'>('OVERVIEW');
   const [trafficData, setTrafficData] = useState<TrafficData[]>([]);
   const [processingLoading, setProcessingLoading] = useState(false);
+  const [maintenanceLoading, setMaintenanceLoading] = useState(false);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [showLaneModal, setShowLaneModal] = useState(false);
 
@@ -39,6 +40,22 @@ export const CameraDetails: React.FC = () => {
       toast.error('Failed to update processing state');
     } finally {
       setProcessingLoading(false);
+    }
+  };
+
+  const handleToggleMaintenance = async () => {
+    if (!camera) return;
+    const isMaintenance = camera.status === CameraStatus.MAINTENANCE;
+    const newStatus = isMaintenance ? CameraStatus.OFFLINE : CameraStatus.MAINTENANCE;
+    setMaintenanceLoading(true);
+    try {
+      await updateCamera(camera.id, { status: newStatus });
+      setCameras(prev => prev.map(c => c.id === camera.id ? { ...c, status: newStatus } : c));
+      toast.success(isMaintenance ? `${camera.name} back online` : `${camera.name} set to maintenance`);
+    } catch {
+      toast.error('Failed to update maintenance state');
+    } finally {
+      setMaintenanceLoading(false);
     }
   };
 
@@ -90,7 +107,11 @@ export const CameraDetails: React.FC = () => {
           <div className="flex items-center space-x-2 text-xs font-mono mt-1">
             <span className="text-slate-400 uppercase tracking-widest">{camera.location}</span>
             <span className="text-slate-600">•</span>
-            <span className={`px-2 py-0.5 rounded ${camera.status === CameraStatus.ONLINE ? 'bg-green-500/10 text-green-400 border border-green-500/20' : 'bg-red-500/10 text-red-400'}`}>
+            <span className={`px-2 py-0.5 rounded ${
+              camera.status === CameraStatus.ONLINE ? 'bg-green-500/10 text-green-400 border border-green-500/20' :
+              camera.status === CameraStatus.MAINTENANCE ? 'bg-slate-500/10 text-slate-400 border border-slate-500/20' :
+              'bg-red-500/10 text-red-400'
+            }`}>
               {camera.status}
             </span>
           </div>
@@ -196,21 +217,21 @@ export const CameraDetails: React.FC = () => {
                 <div className="space-y-4">
                   <h4 className="text-xs font-bold text-slate-500 uppercase">Camera Info</h4>
                   <div className="p-4 bg-white/5 rounded-xl border border-white/5 space-y-3">
-                    <div className="flex justify-between text-sm">
-                      <span className="text-slate-400">Camera ID</span>
-                      <span className="text-white font-mono">{camera.id}</span>
+                    <div className="flex justify-between items-center gap-4">
+                      <span className="text-xs text-slate-500 shrink-0">Camera ID</span>
+                      <span className="text-xs text-white text-right truncate" title={camera.id}>{camera.id}</span>
                     </div>
-                    <div className="flex justify-between text-sm">
-                      <span className="text-slate-400">Location</span>
-                      <span className="text-white font-mono">{camera.location}</span>
+                    <div className="flex justify-between items-center gap-4">
+                      <span className="text-xs text-slate-500 shrink-0">Location</span>
+                      <span className="text-xs text-white text-right truncate" title={camera.location}>{camera.location}</span>
                     </div>
-                    <div className="flex justify-between text-sm">
-                      <span className="text-slate-400">Coordinates</span>
-                      <span className="text-white font-mono text-xs">{camera.coordinates.lat.toFixed(4)}, {camera.coordinates.lng.toFixed(4)}</span>
+                    <div className="flex justify-between items-start gap-4">
+                      <span className="text-xs text-slate-500 shrink-0">Coordinates</span>
+                      <span className="text-xs text-slate-300 text-right">{camera.coordinates.lat.toFixed(4)}, {camera.coordinates.lng.toFixed(4)}</span>
                     </div>
-                    <div className="flex justify-between text-sm">
-                      <span className="text-slate-400">Status</span>
-                      <span className={`font-mono ${camera.status === CameraStatus.ONLINE ? 'text-green-400' : 'text-red-400'}`}>{camera.status}</span>
+                    <div className="flex justify-between items-center gap-4">
+                      <span className="text-xs text-slate-500 shrink-0">Status</span>
+                      <span className={`text-xs font-medium ${camera.status === CameraStatus.ONLINE ? 'text-green-400' : camera.status === CameraStatus.MAINTENANCE ? 'text-slate-400' : 'text-red-400'}`}>{camera.status}</span>
                     </div>
                   </div>
                 </div>
@@ -239,6 +260,7 @@ export const CameraDetails: React.FC = () => {
                 </div>
 
                 {isAdmin && (
+                  <>
                   <div className="space-y-4">
                     <h4 className="text-xs font-bold text-slate-500 uppercase">Detection Processing</h4>
                     <button
@@ -257,6 +279,25 @@ export const CameraDetails: React.FC = () => {
                       {camera.processing_enabled ? 'AI detection is running for this camera' : 'AI detection is off for this camera'}
                     </p>
                   </div>
+
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-bold text-slate-500 uppercase">Maintenance</h4>
+                    <button
+                      onClick={handleToggleMaintenance}
+                      disabled={maintenanceLoading}
+                      className={`w-full flex items-center justify-center gap-2 px-4 py-3 font-bold text-sm rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed border ${
+                        camera.status === CameraStatus.MAINTENANCE
+                          ? 'bg-green-500/10 hover:bg-green-500/20 border-green-500/30 hover:border-green-500/60 text-green-400'
+                          : 'bg-slate-500/10 hover:bg-slate-500/20 border-slate-500/30 hover:border-slate-500/60 text-slate-400'
+                      }`}
+                    >
+                      {maintenanceLoading ? 'Updating...' : camera.status === CameraStatus.MAINTENANCE ? 'End Maintenance' : 'Set Maintenance'}
+                    </button>
+                    <p className="text-[10px] text-slate-500 text-center">
+                      {camera.status === CameraStatus.MAINTENANCE ? 'Camera is in maintenance — health check paused' : 'Mark camera as under maintenance'}
+                    </p>
+                  </div>
+                  </>
                 )}
               </div>
             ) : (

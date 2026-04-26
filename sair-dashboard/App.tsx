@@ -86,7 +86,7 @@ const App: React.FC = () => {
             <ToastContainer
               limit={3}
               theme="dark"
-              position="top-right"
+              position="bottom-right"
               autoClose={4000}
               hideProgressBar={false}
               closeOnClick

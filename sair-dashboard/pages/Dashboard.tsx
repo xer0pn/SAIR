@@ -205,12 +205,14 @@ export const Dashboard: React.FC = () => {
                           <span className="text-[10px] text-slate-500 font-mono">{new Date(incident.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                         </div>
                         <p className="text-xs text-slate-400 line-clamp-2 leading-relaxed mb-3">{incident.description}</p>
-                        <div className="flex items-center justify-between">
-                          <span className="text-[10px] bg-black/40 px-2 py-1 rounded text-slate-400 border border-white/5">{incident.cameraId}</span>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] bg-black/40 px-2 py-1 rounded text-slate-400 border border-white/5 truncate min-w-0">
+                            {cameras.find(c => c.id === incident.cameraId)?.location ?? incident.cameraId}
+                          </span>
                           {incident.resolved ? (
-                            <CheckCircle className="w-4 h-4 text-green-500/50" />
+                            <CheckCircle className="w-4 h-4 text-green-500/50 shrink-0" />
                           ) : (
-                            <span className="text-[10px] font-bold text-black bg-yellow-400 px-3 py-1 rounded-full">ACTION REQ.</span>
+                            <span className="text-[10px] font-bold text-black bg-yellow-400 px-2 py-1 rounded-full shrink-0">ACT. REQ.</span>
                           )}
                         </div>
                       </div>

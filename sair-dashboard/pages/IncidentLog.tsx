@@ -6,10 +6,13 @@ import { IncidentModal } from '../components/IncidentModal';
 import { toast } from 'react-toastify';
 import { useIncidents } from '../context/IncidentContext';
 import { useAuth } from '../context/AuthContext';
+import { useCameras } from '../context/CameraContext';
 
 export const IncidentLog: React.FC = () => {
   const { incidents, resolveIncident, fetchWithFilters, isLoading } = useIncidents();
   const { user } = useAuth();
+  const { cameras } = useCameras();
+  const getCameraLocation = (cameraId: string) => cameras.find(c => c.id === cameraId)?.location ?? cameraId;
   const [filter, setFilter] = useState<'ALL' | 'ACTIVE' | 'RESOLVED'>('ALL');
   const [selectedIncident, setSelectedIncident] = useState<Incident | null>(null);
   const [startDate, setStartDate] = useState('');
@@ -147,7 +150,7 @@ export const IncidentLog: React.FC = () => {
                   <td className="px-6 py-4">
                     <div className="flex items-center text-sm text-slate-300">
                       <MapPin className="w-4 h-4 mr-2 text-slate-500" />
-                      {incident.cameraId}
+                      {getCameraLocation(incident.cameraId)}
                     </div>
                   </td>
                   <td className="px-6 py-4">

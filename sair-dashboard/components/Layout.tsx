@@ -4,6 +4,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { LayoutDashboard, Video, AlertTriangle, Map, Menu, Bell, User, Settings, LogOut, BarChart3, Wifi, WifiOff, ChevronRight, Ambulance, Info, Siren, MapPin, Clock, Activity } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useIncidents } from '../context/IncidentContext';
+import { useCameras } from '../context/CameraContext';
 import { IncidentSeverity, EmergencyDispatchStatus } from '../types';
 import { toast } from 'react-toastify';
 import { getSeverityToastConfig, playAlertSound, showPushNotification, isNotificationEnabled } from '../utils/notifications';
@@ -26,6 +27,8 @@ export const Layout: React.FC = () => {
   const location = useLocation();
   const { logout, user } = useAuth();
   const { activeIncidentsCount, isConnected, incidents, emergencyDispatches } = useIncidents();
+  const { cameras } = useCameras();
+  const getCameraLocation = (cameraId: string) => cameras.find(c => c.id === cameraId)?.location ?? cameraId;
   const navigate = useNavigate();
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -78,12 +81,12 @@ export const Layout: React.FC = () => {
           <span className="text-sm text-slate-200">{latestIncident.type}</span>
           <span className="text-xs text-slate-400 mt-1">{latestIncident.description}</span>
           <div className="flex items-center gap-3 mt-2 text-xs text-slate-500">
-            <span className="flex items-center gap-1"><MapPin className="w-3 h-3" />{latestIncident.cameraId}</span>
+            <span className="flex items-center gap-1"><MapPin className="w-3 h-3" />{getCameraLocation(latestIncident.cameraId)}</span>
             <span className="flex items-center gap-1"><Clock className="w-3 h-3" />{getRelativeTime(latestIncident.timestamp)}</span>
           </div>
         </div>,
         {
-          position: "top-right",
+          position: "bottom-right",
           autoClose: config.autoClose,
           hideProgressBar: false,
           closeOnClick: true,
@@ -127,7 +130,7 @@ export const Layout: React.FC = () => {
           <span className="text-xs text-slate-400 mt-1">ETA: {latestDispatch.estimatedArrivalMinutes} min • {latestDispatch.location}</span>
         </div>,
         {
-          position: "top-right",
+          position: "bottom-right",
           autoClose: 8000,
           hideProgressBar: false,
           closeOnClick: true,

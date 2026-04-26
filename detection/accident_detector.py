@@ -22,7 +22,8 @@ class AccidentEvent:
     vehicle_class: str
     bbox: tuple
     centroid: tuple
-    is_new: bool = True  # True if just detected this frame
+    is_new: bool = True   # True if just detected this frame
+    is_jam: bool = False  # True if classified as congestion/traffic-jam (≥N stopped in same lane)
 
 
 class AccidentDetector:
@@ -126,11 +127,14 @@ class AccidentDetector:
 
             detected_vehicle_ids.add(vehicle.id)
 
+            jam = self._is_traffic_jam(vehicles, vehicle.lane)
+
             # Check if this is an existing accident
             if vehicle.id in self.active_accidents:
                 event = self.active_accidents[vehicle.id]
                 event.duration_seconds = vehicle.stationary_duration
                 event.severity = self._get_severity(vehicle.stationary_duration)
+                event.is_jam = jam
                 event.is_new = False
                 current_accidents[vehicle.id] = event
             elif vehicle.id not in self._reported_vehicle_ids:
@@ -148,7 +152,8 @@ class AccidentDetector:
                     vehicle_class=vehicle.class_name,
                     bbox=vehicle.bbox,
                     centroid=vehicle.centroid,
-                    is_new=True
+                    is_new=True,
+                    is_jam=jam,
                 )
                 self._next_event_id += 1
                 self._reported_vehicle_ids.add(vehicle.id)

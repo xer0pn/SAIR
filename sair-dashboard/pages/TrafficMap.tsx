@@ -12,7 +12,7 @@ import { AddSignalModal } from '../components/AddSignalModal';
 import { TrafficCone, Zap, MousePointer2, Loader2 } from 'lucide-react';
 
 // Coordinates for Riyadh Center (SAIR Intersection)
-const RIYADH_CENTER = [24.700521, 46.687775];
+const RIYADH_CENTER = [24.737165, 46.667519];
 
 // Custom Marker Icon Generator
 const createCustomIcon = (status: CameraStatus, name: string) => {
@@ -20,7 +20,7 @@ const createCustomIcon = (status: CameraStatus, name: string) => {
   switch (status) {
     case CameraStatus.ONLINE: colorClass = 'text-yellow-400 border-yellow-400 bg-black'; break;
     case CameraStatus.OFFLINE: colorClass = 'text-red-500 border-red-500 bg-red-900/20'; break;
-    case CameraStatus.MAINTENANCE: colorClass = 'text-orange-400 border-orange-400 bg-orange-900/20'; break;
+    case CameraStatus.MAINTENANCE: colorClass = 'text-slate-400 border-slate-400 bg-slate-800/40'; break;
     default: colorClass = 'text-slate-400 border-slate-400';
   }
 
@@ -76,6 +76,14 @@ const createSignalIcon = (status: string) => {
 // ─── Module-level Leaflet helpers ────────────────────────────────────────────
 // Defined OUTSIDE TrafficMap so React never treats them as new component types
 // on re-render, which would cause unmount→remount and trigger map-position resets.
+
+const ResetView: React.FC = () => {
+  const map = useMap();
+  React.useEffect(() => {
+    map.setView(RIYADH_CENTER as L.LatLngExpression, 16);
+  }, [map]);
+  return null;
+};
 
 interface MapEventsHandlerProps {
   onMouseMove: (coords: { lat: number; lng: number } | null) => void;
@@ -165,6 +173,7 @@ export const TrafficMap: React.FC = () => {
           className="h-full w-full bg-[#050505]"
           zoomControl={false}
         >
+          <ResetView />
           <MapEventsHandler onMouseMove={setMouseCoords} />
           <FitBoundsButton points={allPoints} />
           <TileLayer
@@ -315,7 +324,7 @@ export const TrafficMap: React.FC = () => {
               Offline / Error
             </div>
             <div className="flex items-center text-[10px] text-slate-300">
-              <div className="w-2.5 h-2.5 rounded-full bg-orange-400 border border-black mr-2"></div>
+              <div className="w-2.5 h-2.5 rounded-full bg-slate-400 border border-black mr-2"></div>
               Maintenance
             </div>
           </div>

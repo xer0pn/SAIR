@@ -34,13 +34,37 @@ SUPABASE_URL = "https://sqsupuczlnqcywmaprpl.supabase.co"
 SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNxc3VwdWN6bG5xY3l3bWFwcnBsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzAyMTczNzcsImV4cCI6MjA4NTc5MzM3N30.gFteD2oTrSMucFUbK9ubAwlouaiUYUyrYoqZwPkOl3U"
 
 CAMERAS = {
-    "accident": {
+    "1": {
+        "camera_id": "CAM-CAMERA1",
+        "video":     "tests/test_videos/cars1.mp4",
+        "output":    "tests/test_detection/CAM-CAMERA1.mp4",
+        "label":     "Camera 1 — Normal Traffic",
+    },
+    "2": {
+        "camera_id": "CAM-CAMERA2",
+        "video":     "tests/test_videos/cars2.mp4",
+        "output":    "tests/test_detection/CAM-CAMERA2.mp4",
+        "label":     "Camera 2 — Busy Highway",
+    },
+    "3": {
+        "camera_id": "CAM-CAMERA6",
+        "video":     "tests/test_videos/cars6.mp4",
+        "output":    "tests/test_detection/CAM-CAMERA6.mp4",
+        "label":     "Camera 3 — Generic Traffic",
+    },
+    "4": {
+        "camera_id": "CAM-CAM_SUDDEN_STOP",
+        "video":     "tests/test_videos/Cars_Normal_&_Sudden stop.mp4",
+        "output":    "tests/test_detection/CAM-CAM_SUDDEN_STOP.mp4",
+        "label":     "Camera 4 — Normal & Sudden Stop",
+    },
+    "5": {
         "camera_id": "CAM-CAM_CAR_ACCIDENT",
         "video":     "tests/test_videos/Car Accident.mp4",
         "output":    "tests/test_detection/CAM-CAM_CAR_ACCIDENT.mp4",
         "label":     "Camera 5 — Car Accident",
     },
-    "stop": {
+    "6": {
         "camera_id": "CAM-CAM_CAR_STOP_V2",
         "video":     "tests/test_videos/Car_Stop_v2.mp4",
         "output":    "tests/test_detection/CAM-CAM_CAR_STOP_V2.mp4",
@@ -115,11 +139,21 @@ def notify_dashboard_lane(camera_id: str, lane: int, status: str):
         pass  # Docker not running — that's fine
 
 
-def notify_dashboard_incident(camera_id: str, acc):
-    """Post a new incident to the dashboard incident log."""
+def notify_dashboard_incident(camera_id: str, acc) -> str | None:
+    """
+    POST a new incident and return the dashboard incident ID.
+
+    Fix: We post once at first detection (always "low") and store the returned ID.
+    As the vehicle stays stationary, severity escalates low → medium → high.
+    notify_dashboard_severity_update() PATCHes the same incident in place so the
+    dashboard shows a real escalation and analytics get a spread of severities.
+    incident_type is "congestion" when multiple vehicles are stopped in the same
+    lane (is_jam=True), otherwise "accident".
+    """
+    incident_type = "congestion" if acc.is_jam else "accident"
     data = json.dumps({
         "camera_id":        camera_id,
-        "incident_type":    "accident",
+        "incident_type":    incident_type,
         "severity":         acc.severity,
         "lane":             acc.lane,
         "confidence":       acc.confidence,
@@ -138,8 +172,33 @@ def notify_dashboard_incident(camera_id: str, acc):
             headers={"Content-Type": "application/json"},
             method="POST",
         )
+        resp = urllib.request.urlopen(req, timeout=2)
+        result = json.loads(resp.read())
+        incident_id = str(result.get("id", ""))
+        print(f"[Dashboard] Incident posted — Lane {acc.lane}, type={incident_type}, severity={acc.severity}, id={incident_id}")
+        return incident_id
+    except Exception:
+        pass  # Docker not running — that's fine
+    return None
+
+
+def notify_dashboard_severity_update(incident_id: str, severity: str):
+    """
+    PATCH an existing incident's severity when it escalates.
+
+    Fix: Called each time _get_severity() returns a higher level than last posted.
+    One PATCH per escalation step (low→medium, medium→high) — no duplicate POSTs.
+    """
+    data = json.dumps({"severity": severity}).encode()
+    try:
+        req = urllib.request.Request(
+            f"{BACKEND_URL}/incidents/{incident_id}/severity",
+            data=data,
+            headers={"Content-Type": "application/json"},
+            method="PATCH",
+        )
         urllib.request.urlopen(req, timeout=2)
-        print(f"[Dashboard] Incident posted — Lane {acc.lane}, severity={acc.severity}")
+        print(f"[Dashboard] Incident {incident_id} severity escalated → {severity}")
     except Exception:
         pass  # Docker not running — that's fine
 
@@ -274,7 +333,9 @@ def process(cam_key: str):
     # Scale display to fit screen (1920x1080 is big — show at 50%)
     cv2.resizeWindow(win_name, 1280, 720)
 
-    notified_vehicles = set()  # track vehicle IDs already sent to ESP32
+    notified_vehicles = set()        # vehicle IDs already sent to ESP32 / dashboard
+    vehicle_incident_ids: dict = {}  # vehicle_id → dashboard incident ID (from POST response)
+    vehicle_last_severity: dict = {} # vehicle_id → last severity we posted to dashboard
     frame_num = 0
     t_start   = time.time()
     fps_disp  = src_fps
@@ -307,16 +368,26 @@ def process(cam_key: str):
         # Accident detection
         accidents = accident_detector.check(tracked_vehicles)
 
-        # ESP32 + dashboard notification on new accident
+        # ESP32 + dashboard notification on new accident / severity escalation
         for acc in accidents:
-            if acc.is_new:
-                lane_num = acc.lane if acc.lane > 0 else 1
-                if acc.vehicle_id not in notified_vehicles:
-                    notified_vehicles.add(acc.vehicle_id)
-                    notify_dashboard_lane(camera_id, lane_num, "blocked")
-                    notify_dashboard_incident(camera_id, acc)
-                    print(f"  ⚠  ACCIDENT — Lane {lane_num} BLOCKED  "
-                          f"(vehicle #{acc.vehicle_id}, {acc.duration_seconds:.1f}s stationary)")
+            lane_num = acc.lane if acc.lane > 0 else 1
+            if acc.is_new and acc.vehicle_id not in notified_vehicles:
+                # First detection — POST once, store returned incident ID
+                notified_vehicles.add(acc.vehicle_id)
+                notify_dashboard_lane(camera_id, lane_num, "blocked")
+                inc_id = notify_dashboard_incident(camera_id, acc)
+                if inc_id:
+                    vehicle_incident_ids[acc.vehicle_id] = inc_id
+                    vehicle_last_severity[acc.vehicle_id] = acc.severity
+                print(f"  ⚠  {'CONGESTION' if acc.is_jam else 'ACCIDENT'} — Lane {lane_num} BLOCKED  "
+                      f"(vehicle #{acc.vehicle_id}, {acc.duration_seconds:.1f}s stationary)")
+            elif not acc.is_new:
+                # Existing incident — PATCH if severity escalated (low→medium→high)
+                inc_id = vehicle_incident_ids.get(acc.vehicle_id)
+                last_sev = vehicle_last_severity.get(acc.vehicle_id)
+                if inc_id and acc.severity != last_sev:
+                    notify_dashboard_severity_update(inc_id, acc.severity)
+                    vehicle_last_severity[acc.vehicle_id] = acc.severity
 
         # FPS
         elapsed  = time.time() - t_start
@@ -360,17 +431,15 @@ def process(cam_key: str):
 def main():
     arg = sys.argv[1].lower() if len(sys.argv) > 1 else None
 
-    if arg in CAMERAS:
+    if arg and arg in CAMERAS:
         process(arg)
     else:
-        print("\nSAIR Local Demo")
-        print("  [1] CAM-CAM_CAR_ACCIDENT  (2 accidents)")
-        print("  [2] CAM-CAM_CAR_STOP_V2   (1 accident)")
-        choice = input("\nSelect [1/2]: ").strip()
-        if choice == "1":
-            process("accident")
-        elif choice == "2":
-            process("stop")
+        print("\nSAIR Local Demo — Select Camera")
+        for key, cfg in CAMERAS.items():
+            print(f"  [{key}] {cfg['label']}")
+        choice = input("\nSelect [1-6]: ").strip()
+        if choice in CAMERAS:
+            process(choice)
         else:
             print("Invalid choice.")
 

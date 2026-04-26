@@ -114,6 +114,35 @@ async def create_incident(incident: IncidentCreate, request: Request):
     return {"status": "success", "id": incident_id}
 
 
+class SeverityUpdate(BaseModel):
+    severity: str
+
+
+@router.patch("/incidents/{incident_id}/severity")
+async def update_incident_severity(incident_id: int, body: SeverityUpdate):
+    """
+    Escalate an existing incident's severity in place.
+
+    Fix: After posting, local_demo.py stores the returned incident ID and calls
+    this endpoint whenever severity escalates (low → medium → high). One incident
+    per vehicle, updated in place — so the dashboard shows a real escalation and
+    analytics will have a spread of severities during a real run.
+    """
+    if body.severity not in ("low", "medium", "high", "critical"):
+        raise HTTPException(status_code=400, detail="Invalid severity")
+
+    success = deps.db.update_incident(incident_id, {"severity": body.severity})
+    if not success:
+        raise HTTPException(status_code=404, detail="Incident not found")
+
+    await deps.manager.broadcast({
+        "type": "incident_updated",
+        "data": {"id": incident_id, "severity": body.severity}
+    })
+
+    return {"status": "success", "id": incident_id, "severity": body.severity}
+
+
 @router.post("/incidents/{incident_id}/resolve", dependencies=[Depends(verify_token)])
 async def resolve_incident(incident_id: int):
     """Mark an incident as resolved."""

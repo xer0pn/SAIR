@@ -92,15 +92,7 @@ export const Analytics: React.FC = () => {
     <div className="space-y-6 animate-in fade-in duration-500">
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <StatCard
-          label="Avg Response Time"
-          value={analytics?.avgResponseTime || "—"}
-          trend="Live"
-          trendUp={true}
-          icon={Clock}
-          color="text-yellow-400"
-        />
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <StatCard
           label="Total Incidents"
           value={analytics?.totalIncidents ?? incidents.length}
@@ -110,20 +102,20 @@ export const Analytics: React.FC = () => {
           color="text-red-400"
         />
         <StatCard
+          label="Resolved Incidents"
+          value={analytics?.resolvedIncidents ?? 0}
+          trend="Closed"
+          trendUp={true}
+          icon={TrendingUp}
+          color="text-green-400"
+        />
+        <StatCard
           label="Cameras Online"
           value={`${analytics?.onlineCameras ?? 0}/${analytics?.totalCameras ?? 0}`}
           trend="Live"
           trendUp={true}
           icon={Car}
-          color="text-blue-400"
-        />
-        <StatCard
-          label="AI Accuracy"
-          value={analytics?.aiAccuracy ? `${analytics.aiAccuracy}%` : "—"}
-          trend="Model v2"
-          trendUp={true}
-          icon={TrendingUp}
-          color="text-green-400"
+          color="text-yellow-400"
         />
       </div>
 
