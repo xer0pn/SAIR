@@ -22,7 +22,7 @@ flowchart TD
     end
 
     subgraph ENG ["Engine Layer"]
-        H[Adaptive Signal Timing]
+        H[Incident Response & Lane Control]
     end
 
     subgraph APP ["Application Layer"]
@@ -36,6 +36,7 @@ flowchart TD
         direction LR
         L[Incident Storage]
         M[Signal Records]
+        N[Camera Records]
     end
 
     HW --> DET
@@ -52,8 +53,8 @@ flowchart TD
 
 **Detection Layer** — Processes camera footage using AI to detect vehicles per lane, track them across frames, and identify incidents such as accidents or abnormal queues.
 
-**Engine Layer** — Takes the detection data and calculates the optimal signal timing for each lane dynamically, replacing fixed-timer logic.
+**Engine Layer** — Reacts to detection results in real time. When a vehicle is stationary too long, it flags the lane as blocked, notifies the dashboard, and sends a signal to the ESP32. Signal phase durations are configured through the dashboard, not computed here.
 
 **Application Layer** — Updates the physical traffic signals, provides operators with a live dashboard, and sends notifications when incidents are detected.
 
-**Database Layer** — Stores all incident records and signal history in the cloud for review and reporting.
+**Database Layer** — Stores all incident records, signal controller configurations, and camera details in the cloud (Supabase). Acts as the central source of truth read and written to by the Application Layer.
