@@ -9,7 +9,7 @@ flowchart TD
 
     subgraph HW ["Hardware Layer"]
         direction LR
-        A[Roadside Camera]
+        A[Traffic Lights]
         B[ESP32 Board]
         C[OLED Display]
     end
@@ -49,7 +49,7 @@ flowchart TD
 
 ## Layers
 
-**Hardware Layer** — The physical components: roadside cameras capture traffic, the ESP32 board (with built-in WiFi) connects to the backend via WebSocket and controls the OLED display showing live lane status.
+**Hardware Layer** — The physical components: traffic lights controlled by the ESP32 board (with built-in WiFi), and the OLED display showing live lane status.
 
 **Detection Layer** — Processes camera footage using AI to detect vehicles per lane, track them across frames, and identify incidents such as accidents or abnormal queues.
 
