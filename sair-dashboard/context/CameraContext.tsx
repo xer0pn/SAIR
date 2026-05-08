@@ -120,7 +120,10 @@ export const CameraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (c.id !== data.id) return c;
         const updated = { ...c };
         if (data.processing_enabled !== undefined) updated.processing_enabled = data.processing_enabled;
-        if (data.status) updated.status = data.status as any;
+        if (data.status) {
+          const sMap: Record<string, CameraStatus> = { online: CameraStatus.ONLINE, offline: CameraStatus.OFFLINE, maintenance: CameraStatus.MAINTENANCE };
+          updated.status = sMap[data.status?.toLowerCase()] || CameraStatus.OFFLINE;
+        }
         if (data.name) updated.name = data.name;
         return updated;
       }));

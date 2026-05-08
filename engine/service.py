@@ -303,7 +303,7 @@ class CameraProcessor(threading.Thread):
             for i in range(len(self.lane_polygons)):
                 lane_num = i + 1
                 try:
-                    self.http_client.post(f"/cameras/{self.camera_id}/lanes/{lane_num}/status?status=normal")
+                    self.http_client.post(f"/cameras/{self.camera_id}/lanes/{lane_num}/status?status=normal&hardware=false")
                 except Exception as e:
                     logger.error(f"[{self.camera_id}] Initial lane sync failed for Lane {lane_num}: {e}")
 
@@ -409,9 +409,9 @@ class CameraProcessor(threading.Thread):
                         lane_to_notify = accident.lane if accident.lane > 0 else 1  # fallback lane 1
                         try:
                             self.http_client.post(
-                                f"/cameras/{self.camera_id}/lanes/{lane_to_notify}/status?status=blocked"
+                                f"/cameras/{self.camera_id}/lanes/{lane_to_notify}/status?status=blocked&hardware=false"
                             )
-                            logger.info(f"[{self.camera_id}] Lane {lane_to_notify} BLOCKED → ESP32 notified")
+                            logger.info(f"[{self.camera_id}] Lane {lane_to_notify} BLOCKED → dashboard notified")
                         except Exception as e:
                             logger.error(f"[{self.camera_id}] Lane status broadcast failed: {e}")
 
@@ -492,7 +492,7 @@ class CameraProcessor(threading.Thread):
                                 if current_statuses.get(lane_num) == "blocked":
                                     logger.info(f"[{self.camera_id}] Auto-clearing Lane {lane_num} to Normal (vehicle left)")
                                     try:
-                                        self.http_client.post(f"/cameras/{self.camera_id}/lanes/{lane_num}/status?status=normal")
+                                        self.http_client.post(f"/cameras/{self.camera_id}/lanes/{lane_num}/status?status=normal&hardware=false")
                                     except Exception as e:
                                         logger.error(f"[{self.camera_id}] Lane status API call failed: {e}")
                                         self.db.update_lane_status(self.camera_id, lane_num, "normal")
@@ -500,7 +500,7 @@ class CameraProcessor(threading.Thread):
                                 # Ensure it stays/is blocked if the accident is still active
                                 if current_statuses.get(lane_num) != "blocked":
                                     try:
-                                        self.http_client.post(f"/cameras/{self.camera_id}/lanes/{lane_num}/status?status=blocked")
+                                        self.http_client.post(f"/cameras/{self.camera_id}/lanes/{lane_num}/status?status=blocked&hardware=false")
                                     except Exception:
                                         self.db.update_lane_status(self.camera_id, lane_num, "blocked")
                                 

@@ -39,14 +39,11 @@ async def get_incidents(
     end_date: Optional[str] = None,
 ):
     """Get incidents with optional filtering."""
-    all_incidents = deps.db.get_incidents(limit=limit)
+    all_incidents = deps.db.get_incidents(limit=limit, status=status)
 
     incidents = []
     for inc in all_incidents:
         row = row_to_dict(inc)
-
-        if status and row.get("status") != status:
-            continue
 
         if start_date:
             inc_timestamp = row.get("timestamp", "")
@@ -103,14 +100,6 @@ async def create_incident(incident: IncidentCreate, request: Request):
         "data": {**data, "id": incident_id}
     })
 
-    # Also broadcast for ESP32 Hardware (flat format)
-    # Use incident model attributes directly (Pydantic models don't have .get())
-    await deps.manager.broadcast({
-        "camera_id": incident.camera_id,
-        "lane": incident.lane,
-        "status": "danger"
-    })
-
     return {"status": "success", "id": incident_id}
 
 
@@ -157,14 +146,5 @@ async def resolve_incident(incident_id: int):
     await deps.manager.broadcast(
         {"type": "incident_resolved", "data": {"id": incident_id}}
     )
-
-    # Also broadcast for ESP32 Hardware (flat format) to CLEAR status
-    if incident_to_resolve:
-        # Note: incidents stored in DB use human-friendly lane numbers from the engine
-        await deps.manager.broadcast({
-            "camera_id": incident_to_resolve.get("camera_id"),
-            "lane": incident_to_resolve.get("lane"),
-            "status": "normal"
-        })
 
     return {"status": "success"}

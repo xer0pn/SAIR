@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+from __future__ import annotations
 """
 SAIR Local Demo
 Runs AI detection locally, shows live window, pushes events to
@@ -19,6 +20,7 @@ import os
 import time
 import json
 import urllib.request
+import threading
 import numpy as np
 import cv2
 
@@ -30,8 +32,10 @@ from detection.bytetrack_tracker import create_tracker
 from detection.accident_detector import AccidentDetector
 
 # ── Config ────────────────────────────────────────────────────────────────────
-SUPABASE_URL = "https://sqsupuczlnqcywmaprpl.supabase.co"
-SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNxc3VwdWN6bG5xY3l3bWFwcnBsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzAyMTczNzcsImV4cCI6MjA4NTc5MzM3N30.gFteD2oTrSMucFUbK9ubAwlouaiUYUyrYoqZwPkOl3U"
+from dotenv import load_dotenv
+load_dotenv(os.path.join(PROJECT_ROOT, ".env"))
+SUPABASE_URL = os.environ["SUPABASE_URL"]
+SUPABASE_KEY = os.environ["SUPABASE_KEY"]
 
 CAMERAS = {
     "1": {
@@ -41,34 +45,16 @@ CAMERAS = {
         "label":     "Camera 1 — Normal Traffic",
     },
     "2": {
-        "camera_id": "CAM-CAMERA2",
-        "video":     "tests/test_videos/cars2.mp4",
-        "output":    "tests/test_detection/CAM-CAMERA2.mp4",
-        "label":     "Camera 2 — Busy Highway",
-    },
-    "3": {
-        "camera_id": "CAM-CAMERA6",
-        "video":     "tests/test_videos/cars6.mp4",
-        "output":    "tests/test_detection/CAM-CAMERA6.mp4",
-        "label":     "Camera 3 — Generic Traffic",
-    },
-    "4": {
-        "camera_id": "CAM-CAM_SUDDEN_STOP",
-        "video":     "tests/test_videos/Cars_Normal_&_Sudden stop.mp4",
-        "output":    "tests/test_detection/CAM-CAM_SUDDEN_STOP.mp4",
-        "label":     "Camera 4 — Normal & Sudden Stop",
-    },
-    "5": {
         "camera_id": "CAM-CAM_CAR_ACCIDENT",
         "video":     "tests/test_videos/Car Accident.mp4",
         "output":    "tests/test_detection/CAM-CAM_CAR_ACCIDENT.mp4",
-        "label":     "Camera 5 — Car Accident",
+        "label":     "Camera 2 — Car Accident",
     },
-    "6": {
+    "3": {
         "camera_id": "CAM-CAM_CAR_STOP_V2",
         "video":     "tests/test_videos/Car_Stop_v2.mp4",
         "output":    "tests/test_detection/CAM-CAM_CAR_STOP_V2.mp4",
-        "label":     "Camera 6 — Car Stop V2",
+        "label":     "Camera 3 — Car Stop V2",
     },
 }
 
@@ -109,23 +95,48 @@ def fetch_lanes(camera_id: str):
 
 
 def resolve_lanes(lanes, frame_w, frame_h):
-    """Scale normalized 0-1 lane coords to pixel space."""
+    """Scale lane coords to pixel space. Auto-detects normalized (0-1) vs pixel coords."""
     resolved = []
     for lane in lanes:
-        pts = (lane["points_norm"] * np.array([frame_w, frame_h], dtype=np.float32)).astype(np.int32)
+        pts = lane["points_norm"]
+        if pts.max() <= 1.0:
+            pts = (pts * np.array([frame_w, frame_h], dtype=np.float32)).astype(np.int32)
+        else:
+            pts = pts.astype(np.int32)
         resolved.append({**lane, "points_px": pts})
     return resolved
 
 
-def assign_lane(bbox, resolved_lanes):
-    """Return 1-based lane number containing bbox bottom-center, or 0."""
+def assign_lane(bbox, resolved_lanes, frame_w=0):
+    """Return 1-based lane number containing bbox bottom-center.
+    Falls back to dividing the frame into 3 horizontal thirds when no polygons are configured."""
     x1, y1, x2, y2 = bbox
-    pt = (int((x1 + x2) / 2), int(y2))
+    cx = int((x1 + x2) / 2)
+    pt = (cx, int(y2))
     for lane in resolved_lanes:
         poly = lane["points_px"].reshape((-1, 1, 2))
         if len(poly) >= 3 and cv2.pointPolygonTest(poly, pt, False) >= 0:
             return lane["lane_index"] + 1
+    # No polygon matched — divide frame width into 3 equal lanes
+    if frame_w > 0:
+        third = frame_w / 3
+        return min(int(cx / third) + 1, 3)
     return 0
+
+
+def reset_hardware(camera_id: str):
+    """Clear all lanes to NORMAL on dashboard + ESP32. Called at video start and end."""
+    # Lane-by-lane normal (updates DB + broadcasts flat format to serial bridge)
+    for lane_num in [1, 2, 3]:
+        notify_dashboard_lane(camera_id, lane_num, "normal")
+        time.sleep(0.05)
+    # ALL-lanes reset via dedicated endpoint — ESP32 firmware handles "ALL" atomically
+    try:
+        url = f"{BACKEND_URL}/test/reset_lanes?camera_id={camera_id}"
+        req = urllib.request.Request(url, method="GET")
+        urllib.request.urlopen(req, timeout=3)
+    except Exception:
+        pass
 
 
 def notify_dashboard_lane(camera_id: str, lane: int, status: str):
@@ -336,15 +347,16 @@ def process(cam_key: str):
     notified_vehicles = set()        # vehicle IDs already sent to ESP32 / dashboard
     vehicle_incident_ids: dict = {}  # vehicle_id → dashboard incident ID (from POST response)
     vehicle_last_severity: dict = {} # vehicle_id → last severity we posted to dashboard
+    notify_threads: list = []        # background notification threads
+    video_active = threading.Event()
+    video_active.set()               # cleared at end so in-flight threads abort before sending
     frame_num = 0
     t_start   = time.time()
     fps_disp  = src_fps
 
-    # Reset dashboard lanes to normal before starting
+    # Clear OLED + dashboard before starting
     print("[Demo] Resetting all lanes to NORMAL...")
-    for lane_num in [1, 2, 3]:
-        notify_dashboard_lane(camera_id, lane_num, "normal")
-        time.sleep(0.1)
+    reset_hardware(camera_id)
     print("[Demo] Reset done. Starting in 2s...\n")
     time.sleep(2)
 
@@ -363,7 +375,7 @@ def process(cam_key: str):
 
         # Lane assignment
         for v in tracked_vehicles:
-            v.lane = assign_lane(v.bbox, resolved_lanes)
+            v.lane = assign_lane(v.bbox, resolved_lanes, src_w)
 
         # Accident detection
         accidents = accident_detector.check(tracked_vehicles)
@@ -372,22 +384,31 @@ def process(cam_key: str):
         for acc in accidents:
             lane_num = acc.lane if acc.lane > 0 else 1
             if acc.is_new and acc.vehicle_id not in notified_vehicles:
-                # First detection — POST once, store returned incident ID
                 notified_vehicles.add(acc.vehicle_id)
-                notify_dashboard_lane(camera_id, lane_num, "blocked")
-                inc_id = notify_dashboard_incident(camera_id, acc)
-                if inc_id:
-                    vehicle_incident_ids[acc.vehicle_id] = inc_id
-                    vehicle_last_severity[acc.vehicle_id] = acc.severity
                 print(f"  ⚠  {'CONGESTION' if acc.is_jam else 'ACCIDENT'} — Lane {lane_num} BLOCKED  "
                       f"(vehicle #{acc.vehicle_id}, {acc.duration_seconds:.1f}s stationary)")
+                def _notify_new(cam_id, ln, a, active=video_active):
+                    if not active.is_set():
+                        return
+                    notify_dashboard_lane(cam_id, ln, "blocked")
+                    if not active.is_set():
+                        return
+                    inc_id = notify_dashboard_incident(cam_id, a)
+                    if inc_id:
+                        vehicle_incident_ids[a.vehicle_id] = inc_id
+                        vehicle_last_severity[a.vehicle_id] = a.severity
+                t = threading.Thread(target=_notify_new, args=(camera_id, lane_num, acc), daemon=True)
+                t.start()
+                notify_threads.append(t)
             elif not acc.is_new:
-                # Existing incident — PATCH if severity escalated (low→medium→high)
                 inc_id = vehicle_incident_ids.get(acc.vehicle_id)
                 last_sev = vehicle_last_severity.get(acc.vehicle_id)
                 if inc_id and acc.severity != last_sev:
-                    notify_dashboard_severity_update(inc_id, acc.severity)
                     vehicle_last_severity[acc.vehicle_id] = acc.severity
+                    t = threading.Thread(target=notify_dashboard_severity_update,
+                                        args=(inc_id, acc.severity), daemon=True)
+                    t.start()
+                    notify_threads.append(t)
 
         # FPS
         elapsed  = time.time() - t_start
@@ -409,12 +430,15 @@ def process(cam_key: str):
             pct = frame_num / max(total_frames, 1) * 100
             print(f"  {pct:.0f}%  {fps_disp:.0f}fps  accidents: {len([a for a in accidents])}")
 
-    # Reset dashboard lanes back to normal at the end
+    # Wait for all background notification threads, then clear OLED + dashboard
+    # Signal threads to abort, then reset hardware
+    video_active.clear()
+    for t in notify_threads:
+        t.join(timeout=1)
+
     print("\n[Demo] Resetting all lanes to NORMAL (end of demo)...")
-    for lane_num in [1, 2, 3]:
-        notify_dashboard_lane(camera_id, lane_num, "normal")
-        time.sleep(0.1)
-    print("[Demo] All lanes reset. Traffic light back to GREEN.")
+    reset_hardware(camera_id)
+    print("[Demo] All lanes reset.")
 
     cap.release()
     writer.release()
@@ -437,7 +461,7 @@ def main():
         print("\nSAIR Local Demo — Select Camera")
         for key, cfg in CAMERAS.items():
             print(f"  [{key}] {cfg['label']}")
-        choice = input("\nSelect [1-6]: ").strip()
+        choice = input("\nSelect [1-3]: ").strip()
         if choice in CAMERAS:
             process(choice)
         else:

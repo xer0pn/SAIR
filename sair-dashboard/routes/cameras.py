@@ -255,39 +255,36 @@ async def update_camera_lane_status(
     camera_id: str,
     lane_index: int,
     status: str,
-    request: Request,
+    hardware: bool = True,
     db=Depends(deps.get_db),
-    user: Optional[dict] = Depends(deps.get_current_user_optional), # Use optional dependency
 ):
-    """Update the status of a specific lane."""
-    # Bypass auth for local AI engine
-    ip = request.client.host if request.client else ""
-    if ip != "127.0.0.1" and ip != "::1":
-        # Check for admin user if not local
-        if not user or user.get("role") != "admin":
-             raise HTTPException(status_code=403, detail="Not authorized")
+    """Update the status of a specific lane.
 
-    # Hardware sync if bridge is available
-    if deps.hw_output:
+    hardware=True (default): also broadcasts to serial_bridge → ESP32.
+    hardware=False: dashboard/DB update only — used by the Docker detection engine
+    so it doesn't compete with local_demo.py for ESP32 control.
+    """
+    # Hardware sync — only when this call is meant to drive the ESP32
+    if hardware and deps.hw_output:
         deps.hw_output.send_lane_status({lane_index: status})
-    
+
     success = db.update_lane_status(camera_id, lane_index, status)
     if not success:
         raise HTTPException(status_code=500, detail="Failed to update lane status")
 
-    # Broadcast to dashboards
+    # Broadcast to dashboards — always
     await deps.manager.broadcast(
         {"type": "lane_status_updated", "data": {"camera_id": camera_id, "lane": lane_index, "status": status}}
     )
 
-    # Also broadcast for ESP32 Hardware (flat format)
-    # lane_index from service.py is already 1-based (1, 2, 3)
-    await deps.manager.broadcast({
-        "camera_id": camera_id,
-        "lane": lane_index,
-        "status": "danger" if status == "blocked" else "normal"
-    })
-    
+    # Flat format for serial_bridge → ESP32 — only from local_demo (hardware=True)
+    if hardware:
+        await deps.manager.broadcast({
+            "camera_id": camera_id,
+            "lane": lane_index,
+            "status": "danger" if status == "blocked" else "normal"
+        })
+
     return {"status": "success", "camera_id": camera_id, "lane": lane_index + 1, "new_status": status}
 
 

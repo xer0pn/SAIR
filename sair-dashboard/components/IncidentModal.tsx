@@ -1,6 +1,7 @@
 import React from 'react';
 import { Incident, IncidentSeverity } from '../types';
 import { X, CheckCircle, Clock, MapPin, Video, FileText } from 'lucide-react';
+import { useCameras } from '../context/CameraContext';
 
 interface IncidentModalProps {
   incident: Incident;
@@ -10,6 +11,10 @@ interface IncidentModalProps {
 }
 
 export const IncidentModal: React.FC<IncidentModalProps> = ({ incident, userRole, onClose, onResolve }) => {
+  const { cameras } = useCameras();
+  const camera = cameras.find(c => c.id === incident.cameraId);
+  const locationLabel = camera ? `${camera.name} — ${camera.location}` : incident.cameraId;
+
   if (!incident) return null;
 
   return (
@@ -52,7 +57,7 @@ export const IncidentModal: React.FC<IncidentModalProps> = ({ incident, userRole
                 <MapPin className="w-4 h-4 mr-2" />
                 <span className="text-[10px] font-bold uppercase tracking-widest">Location</span>
               </div>
-              <p className="text-white text-sm font-medium">{incident.cameraId}</p>
+              <p className="text-white text-sm font-medium">{locationLabel}</p>
             </div>
           </div>
 
@@ -67,7 +72,7 @@ export const IncidentModal: React.FC<IncidentModalProps> = ({ incident, userRole
             >
               Cancel
             </button>
-            {!incident.resolved && userRole === 'admin' && (
+            {!incident.resolved && (userRole === 'admin' || userRole === 'operator') && (
               <button
                 onClick={() => {
                   onResolve(incident.id);

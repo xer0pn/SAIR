@@ -1,6 +1,5 @@
 detection:
-  # Set to false when running local_demo.py to avoid double events on the ESP32
-  enabled: false
+  enabled: true
   # Model options:
   #   yolov8n       – standard bbox-only (fastest)
   #   yolov8n-seg   – segmentation masks; reduces ID swaps in dense congestion (~20-30% slower)

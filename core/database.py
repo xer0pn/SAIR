@@ -5,7 +5,7 @@ Provides Supabase database implementation for cloud production.
 
 from abc import ABC, abstractmethod
 from typing import Dict, Any, List, Optional
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import os
 
@@ -222,6 +222,36 @@ class SupabaseDatabase(Database):
     def get_active_incidents(self) -> List[Dict[str, Any]]:
         return self.get_incidents(status='active')
 
+    def get_incident_stats(self) -> Dict[str, Any]:
+        """Get incident counts using server-side COUNT queries — no row fetching."""
+        try:
+            total = self.client.table("incidents").select("id", count="exact").execute().count or 0
+            active = self.client.table("incidents").select("id", count="exact").eq("status", "active").execute().count or 0
+            resolved = self.client.table("incidents").select("id", count="exact").eq("status", "resolved").execute().count or 0
+
+            severity_breakdown = {}
+            for sev in ("low", "medium", "high", "critical"):
+                n = self.client.table("incidents").select("id", count="exact").eq("severity", sev).execute().count or 0
+                if n > 0:
+                    severity_breakdown[sev] = n
+
+            type_breakdown = {}
+            for inc_type in ("accident", "congestion", "stalled_vehicle", "traffic_jam", "wrong_way", "pedestrian"):
+                n = self.client.table("incidents").select("id", count="exact").eq("incident_type", inc_type).execute().count or 0
+                if n > 0:
+                    type_breakdown[inc_type] = n
+
+            return {
+                "total": total,
+                "active": active,
+                "resolved": resolved,
+                "severity_breakdown": severity_breakdown,
+                "type_breakdown": type_breakdown,
+            }
+        except Exception as e:
+            print(f"[SupabaseDB] Error getting incident stats: {e}")
+            return {"total": 0, "active": 0, "resolved": 0, "severity_breakdown": {}, "type_breakdown": {}}
+
     def resolve_incident(self, incident_id: int) -> bool:
         """Mark an incident as resolved."""
         return self.update_incident(incident_id, {
@@ -366,15 +396,15 @@ class SupabaseDatabase(Database):
     def get_traffic_stats(self, hours: int = 24, camera_id: Optional[str] = None) -> List[Dict[str, Any]]:
         """Get traffic stats for the last N hours."""
         try:
-            query = self.client.table("traffic_stats").select("*")
-            
+            cutoff = (datetime.now() - timedelta(hours=hours)).isoformat()
+            query = self.client.table("traffic_stats").select("*").gte("timestamp", cutoff)
+
             if camera_id:
                 query = query.eq('camera_id', camera_id)
-            
-            # Limit results (assuming ~6 entries per hour)
-            query = query.order('timestamp', desc=True).limit(hours * 6)
+
+            query = query.order('timestamp', desc=True)
             response = query.execute()
-            
+
             return response.data if response.data else []
         except Exception as e:
             print(f"[SupabaseDB] Error getting traffic stats: {e}")

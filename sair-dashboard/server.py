@@ -208,6 +208,10 @@ async def check_camera_health():
                     cam.get("status") if isinstance(cam, dict) else cam["status"]
                 )
 
+                # Maintenance is intentionally set — never auto-override it.
+                if current_status == "maintenance":
+                    continue
+
                 # If the detection engine is actively producing frames for this
                 # camera, it is online regardless of the raw RTSP URL check.
                 if camera_id in frame_buffer:

@@ -10,6 +10,7 @@ import { useSignals } from '../context/SignalContext';
 import { AddCameraModal } from '../components/AddCameraModal';
 import { AddSignalModal } from '../components/AddSignalModal';
 import { TrafficCone, Zap, MousePointer2, Loader2 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 
 // Coordinates for Riyadh Center (SAIR Intersection)
 const RIYADH_CENTER = [24.737165, 46.667519];
@@ -122,6 +123,8 @@ export const TrafficMap: React.FC = () => {
   const navigate = useNavigate();
   const { cameras, addCamera } = useCameras();
   const { signals, addSignal, setSignalStatus } = useSignals();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
   const [isCameraModalOpen, setIsCameraModalOpen] = useState(false);
   const [isSignalModalOpen, setIsSignalModalOpen] = useState(false);
   const [mouseCoords, setMouseCoords] = useState<{ lat: number, lng: number } | null>(null);
@@ -145,23 +148,25 @@ export const TrafficMap: React.FC = () => {
     <div className="flex flex-col h-full space-y-6">
       {/* Header Section with Button */}
       <div className="flex flex-col sm:flex-row justify-end items-center gap-4">
-        <div className="flex space-x-3">
-          <button
-            onClick={() => setIsCameraModalOpen(true)}
-            className="flex items-center px-6 py-3 bg-white/5 hover:bg-white/10 text-white font-bold rounded-xl border border-white/10 transition-all transform hover:-translate-y-0.5"
-          >
-            <Video className="w-5 h-5 mr-2" />
-            Add Camera
-          </button>
+        {isAdmin && (
+          <div className="flex space-x-3">
+            <button
+              onClick={() => setIsCameraModalOpen(true)}
+              className="flex items-center px-6 py-3 bg-white/5 hover:bg-white/10 text-white font-bold rounded-xl border border-white/10 transition-all transform hover:-translate-y-0.5"
+            >
+              <Video className="w-5 h-5 mr-2" />
+              Add Camera
+            </button>
 
-          <button
-            onClick={() => setIsSignalModalOpen(true)}
-            className="flex items-center px-6 py-3 bg-yellow-400 hover:bg-yellow-300 text-black font-bold rounded-xl transition-all shadow-[0_0_20px_rgba(250,204,21,0.3)] hover:shadow-[0_0_30px_rgba(250,204,21,0.5)] transform hover:-translate-y-0.5"
-          >
-            <TrafficCone className="w-5 h-5 mr-2" />
-            Add Signal
-          </button>
-        </div>
+            <button
+              onClick={() => setIsSignalModalOpen(true)}
+              className="flex items-center px-6 py-3 bg-yellow-400 hover:bg-yellow-300 text-black font-bold rounded-xl transition-all shadow-[0_0_20px_rgba(250,204,21,0.3)] hover:shadow-[0_0_30px_rgba(250,204,21,0.5)] transform hover:-translate-y-0.5"
+            >
+              <TrafficCone className="w-5 h-5 mr-2" />
+              Add Signal
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Map Container */}

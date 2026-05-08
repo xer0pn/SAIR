@@ -7,6 +7,7 @@ import { useCameras } from '../context/CameraContext';
 import { AddCameraModal } from '../components/AddCameraModal';
 import { Plus } from 'lucide-react';
 import { toast } from 'react-toastify';
+import { useAuth } from '../context/AuthContext';
 
 export const LiveSurveillance: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
@@ -16,6 +17,8 @@ export const LiveSurveillance: React.FC = () => {
   const [showFilters, setShowFilters] = useState(false);
 
   const { cameras, addCamera } = useCameras();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
 
   const filteredCameras = cameras.filter(cam => {
     const matchesSearch = cam.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -39,15 +42,17 @@ export const LiveSurveillance: React.FC = () => {
 
   return (
     <div className="h-full flex flex-col space-y-6">
-      <div className="flex justify-end">
-        <button
-          onClick={() => setShowAddModal(true)}
-          className="flex items-center gap-2 bg-yellow-400 hover:bg-yellow-300 text-black px-6 py-3 rounded-xl font-bold transition-all shadow-lg shadow-yellow-400/20 group"
-        >
-          <Plus className="w-5 h-5 group-hover:rotate-90 transition-transform duration-300" />
-          <span>Connect Camera</span>
-        </button>
-      </div>
+      {isAdmin && (
+        <div className="flex justify-end">
+          <button
+            onClick={() => setShowAddModal(true)}
+            className="flex items-center gap-2 bg-yellow-400 hover:bg-yellow-300 text-black px-6 py-3 rounded-xl font-bold transition-all shadow-lg shadow-yellow-400/20 group"
+          >
+            <Plus className="w-5 h-5 group-hover:rotate-90 transition-transform duration-300" />
+            <span>Connect Camera</span>
+          </button>
+        </div>
+      )}
 
       {/* Toolbar - Updated to Gold/Black Theme */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-black/40 backdrop-blur-xl p-4 rounded-2xl border border-white/10 shadow-lg relative z-20">

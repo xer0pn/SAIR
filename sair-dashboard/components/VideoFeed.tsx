@@ -3,6 +3,7 @@ import { Camera, CameraStatus } from '../types';
 import { Maximize2, MoreVertical, Activity, Trash2 } from 'lucide-react';
 import { useCameras } from '../context/CameraContext';
 import { toast } from 'react-toastify';
+import { useAuth } from '../context/AuthContext';
 
 interface VideoFeedProps {
   camera: Camera;
@@ -11,6 +12,8 @@ interface VideoFeedProps {
 export const VideoFeed: React.FC<VideoFeedProps> = ({ camera }) => {
   const [isHovered, setIsHovered] = useState(false);
   const { deleteCamera } = useCameras();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
 
   const handleDelete = async (e: React.MouseEvent) => {
     e.preventDefault();
@@ -31,7 +34,7 @@ export const VideoFeed: React.FC<VideoFeedProps> = ({ camera }) => {
     switch (status) {
       case CameraStatus.ONLINE: return 'text-green-400';
       case CameraStatus.OFFLINE: return 'text-red-400';
-      case CameraStatus.MAINTENANCE: return 'text-yellow-400';
+      case CameraStatus.MAINTENANCE: return 'text-slate-400';
     }
   };
 
@@ -84,13 +87,15 @@ export const VideoFeed: React.FC<VideoFeedProps> = ({ camera }) => {
           FPS: 30 | BITRATE: 4096Kbps
         </div>
         <div className="flex space-x-2">
-          <button
-            className="p-2 hover:bg-red-500/40 rounded-full text-white transition-colors backdrop-blur-sm"
-            onClick={handleDelete}
-            title="Delete Camera"
-          >
-            <Trash2 className="w-4 h-4 text-red-400 group-hover:text-white" />
-          </button>
+          {isAdmin && (
+            <button
+              className="p-2 hover:bg-red-500/40 rounded-full text-white transition-colors backdrop-blur-sm"
+              onClick={handleDelete}
+              title="Delete Camera"
+            >
+              <Trash2 className="w-4 h-4 text-red-400 group-hover:text-white" />
+            </button>
+          )}
           <button className="p-2 hover:bg-white/20 rounded-full text-white transition-colors backdrop-blur-sm">
             <Maximize2 className="w-4 h-4" />
           </button>

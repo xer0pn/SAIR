@@ -120,11 +120,6 @@ class AccidentDetector:
             if vehicle.stationary_duration < self.stationary_threshold:
                 continue
 
-            # Check if it's a traffic jam (multiple stopped vehicles).
-            # SAFETY OVERRIDE: If stopped for > 60s, it's an accident even in a jam.
-            if self._is_traffic_jam(vehicles, vehicle.lane) and vehicle.stationary_duration < 60.0:
-                continue
-
             detected_vehicle_ids.add(vehicle.id)
 
             jam = self._is_traffic_jam(vehicles, vehicle.lane)

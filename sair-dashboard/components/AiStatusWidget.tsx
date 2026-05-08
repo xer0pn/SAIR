@@ -141,15 +141,12 @@ export const AiStatusWidget: React.FC = () => {
         )}
       </div>
       
-      <div className="mt-5 pt-4 border-t border-white/5 flex items-center justify-between relative z-10">
-        <div className="flex items-center space-x-2">
-           <ShieldCheck className="w-3.5 h-3.5 text-green-500/60" />
-           <p className="text-[9px] text-slate-600 uppercase tracking-widest font-black">YOLOv8 Engine-V2 Secured</p>
+      {system && (
+        <div className="mt-5 pt-4 border-t border-white/5 flex items-center space-x-2 relative z-10">
+          <ShieldCheck className="w-3.5 h-3.5 text-green-500/60" />
+          <p className="text-[9px] text-slate-600 uppercase tracking-widest font-black">Engine Active</p>
         </div>
-        <div className="px-2 py-0.5 bg-white/5 rounded border border-white/5">
-          <p className="text-[8px] font-mono text-slate-700 font-bold">NODE_PR_4.2</p>
-        </div>
-      </div>
+      )}
     </div>
   );
 };

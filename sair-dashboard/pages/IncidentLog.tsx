@@ -14,6 +14,7 @@ export const IncidentLog: React.FC = () => {
   const { cameras } = useCameras();
   const getCameraLocation = (cameraId: string) => cameras.find(c => c.id === cameraId)?.location ?? cameraId;
   const [filter, setFilter] = useState<'ALL' | 'ACTIVE' | 'RESOLVED'>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
   const [selectedIncident, setSelectedIncident] = useState<Incident | null>(null);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -54,8 +55,13 @@ export const IncidentLog: React.FC = () => {
   };
 
   const filteredIncidents = incidents.filter(i => {
-    if (filter === 'ACTIVE') return !i.resolved;
-    if (filter === 'RESOLVED') return i.resolved;
+    if (filter === 'ACTIVE' && i.resolved) return false;
+    if (filter === 'RESOLVED' && !i.resolved) return false;
+    if (searchQuery) {
+      const q = searchQuery.toLowerCase();
+      const location = getCameraLocation(i.cameraId).toLowerCase();
+      return i.type.toLowerCase().includes(q) || location.includes(q) || i.id.includes(q);
+    }
     return true;
   });
 
@@ -65,7 +71,13 @@ export const IncidentLog: React.FC = () => {
         <div className="flex items-center gap-4 flex-wrap">
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-            <input type="text" placeholder="Search logs..." className="bg-white/5 border border-white/10 rounded-xl pl-10 pr-4 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-yellow-400/50" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search by type, location, ID..."
+              className="bg-white/5 border border-white/10 rounded-xl pl-10 pr-4 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-yellow-400/50"
+            />
           </div>
           <div className="flex bg-white/5 p-1 rounded-xl border border-white/10 backdrop-blur-md">
             {(['ALL', 'ACTIVE', 'RESOLVED'] as const).map((f) => (
