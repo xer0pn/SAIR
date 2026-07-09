@@ -1,0 +1,7 @@
+# Ramla Simulation — Python dependencies
+# Install with:  pip install -r requirements.txt
+
+streamlit>=1.30       # Interactive web dashboard
+opencv-python>=4.8    # Computer-vision heuristic detector
+numpy>=1.24           # Numerical operations on image arrays
+requests>=2.31        # Calling the free Open-Meteo weather API
